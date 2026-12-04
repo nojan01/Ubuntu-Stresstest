@@ -4,14 +4,20 @@ from __future__ import annotations
 
 import json
 import shutil
-from typing import Optional, Sequence
+import threading
+from typing import Callable, Optional, Sequence
 
 from hardwaretest.core import privilege
+from hardwaretest.core import dcgm_health
 from hardwaretest.core.test_runner import BaseTestRunner, TestExecutionError, TestParameters
 
 
 def dcgmi_available() -> bool:
     return shutil.which("dcgmi") is not None
+
+
+class DcgmStartCancelled(TestExecutionError):
+    pass
 
 
 class DcgmDiagnosticRunner(BaseTestRunner):
@@ -24,6 +30,8 @@ class DcgmDiagnosticRunner(BaseTestRunner):
         use_pkexec: bool = False,
         language: str = "de",
         skip_p2p: bool = False,
+        expected_uuids: Optional[Sequence[str]] = None,
+        cancel_check: Optional[Callable[[], bool]] = None,
     ) -> None:
         if not gpu_indices:
             raise TestExecutionError("Keine NVIDIA-GPU ausgewählt")
@@ -37,6 +45,11 @@ class DcgmDiagnosticRunner(BaseTestRunner):
         # verschiedenen Sockeln schlaegt er mit "buffer mismatch" fehl (kein Defekt).
         self.skip_p2p = skip_p2p
         self.output_lines: list[str] = []
+        self.gpu_uuids: list[str] = []
+        self.expected_uuids = {uuid.lower() for uuid in expected_uuids} if expected_uuids is not None else None
+        self.post_check_lines: list[str] = []
+        self._start_cancelled = threading.Event()
+        self._cancel_check = cancel_check or (lambda: False)
         self._command_prefix: list[str] = []
         if use_pkexec and not privilege.is_root():
             if privilege.tool() is None:
@@ -46,7 +59,8 @@ class DcgmDiagnosticRunner(BaseTestRunner):
     def build_command(self) -> list[str]:
         if not dcgmi_available():
             raise TestExecutionError("dcgmi ist nicht installiert")
-        entities = ",".join(f"gpu:{index}" for index in self.gpu_indices)
+        entities = ",".join(self.gpu_uuids) if self.gpu_uuids else ",".join(
+            f"gpu:{index}" for index in self.gpu_indices)
         return [
             *self._command_prefix,
             "dcgmi",
@@ -59,6 +73,57 @@ class DcgmDiagnosticRunner(BaseTestRunner):
             *(["--parameters", "pcie.test_p2p_on=false"] if self.skip_p2p and self.run_level >= 2 else []),
             "--json",
         ]
+
+    def start(self) -> None:
+        def text(de: str, en: str) -> str:
+            return dcgm_health._text(self.language, de, en)
+        self._log(text("Prüfe nvidia-smi und DCGM discovery vor der Diagnose ...",
+                       "Checking nvidia-smi and DCGM discovery before diagnosis ..."))
+        try:
+            self.gpu_uuids, details = dcgm_health.check(self.gpu_indices, self.language)
+            if self.expected_uuids is not None and {uuid.lower() for uuid in self.gpu_uuids} != self.expected_uuids:
+                raise TestExecutionError(text("GPU-Auswahl hat sich seit der Erkennung geändert; bitte erneut suchen.",
+                                              "GPU selection changed since detection; please scan again."))
+        except TestExecutionError as exc:
+            raise TestExecutionError(
+                f"{exc}\n" + text("DCGM-Diagnose nicht gestartet. Bei Bedarf DCGM manuell neu starten: ",
+                                  "DCGM diagnosis not started. If needed, restart DCGM manually: ") +
+                "sudo systemctl restart nvidia-dcgm"
+            ) from exc
+        for line in details:
+            self._log(line)
+        if self._start_cancelled.is_set() or self._cancel_check():
+            raise DcgmStartCancelled(text("DCGM-Start abgebrochen.", "DCGM start cancelled."))
+        super().start()
+
+    def cancel_start(self) -> None:
+        self._start_cancelled.set()
+
+    def stop(self, aborted: bool = False) -> None:
+        super().stop(aborted=aborted)
+        if not aborted:
+            return
+        def text(de: str, en: str) -> str:
+            return dcgm_health._text(self.language, de, en)
+        self.post_check_lines = [text("Prüfung nach Abbruch:", "Check after cancellation:")]
+        try:
+            uuids, details = dcgm_health.check(self.gpu_indices, self.language)
+            if {uuid.lower() for uuid in uuids} != {uuid.lower() for uuid in self.gpu_uuids}:
+                raise TestExecutionError(text("Die GPU-Auswahl hat sich seit dem Start geändert.",
+                                              "The GPU selection has changed since start."))
+            self.post_check_lines.extend(details)
+        except TestExecutionError as exc:
+            self.post_check_lines.append(
+                text("Nachprüfung fehlgeschlagen: ", "Follow-up check failed: ") + str(exc) +
+                text(". Bei Bedarf DCGM manuell neu starten: ", ". If needed, restart DCGM manually: ") +
+                "sudo systemctl restart nvidia-dcgm"
+            )
+        self.post_check_lines.append(
+            text("Die Verbindungsprüfung bestätigt nicht, dass die DCGM-Diagnose beendet wurde.",
+                 "The connectivity check does not confirm that the DCGM diagnosis has stopped.")
+        )
+        for line in self.post_check_lines:
+            self._log(line)
 
     def _stream_output(self) -> None:
         if not self._process or not self._process.stdout:

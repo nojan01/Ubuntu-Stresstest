@@ -245,7 +245,9 @@ def test_dcgm_runner_with_statuses_is_evaluable():
 def _dcgm_plan(tmp_path, monkeypatch, lines):
     plan = _plan(tmp_path, nvme_enabled=False, dcgm_enabled=True)
     monkeypatch.setattr(test_plan, "dcgmi_available", lambda: True)
-    monkeypatch.setattr(test_plan, "list_nvidia_gpus", lambda: [SimpleNamespace(index=0)])
+    monkeypatch.setattr(test_plan, "list_nvidia_gpus", lambda: [
+        SimpleNamespace(index=0, uuid="GPU-12345678-1234-1234-1234-123456789abc")
+    ])
 
     def fake_process_step(key, runner, **_kw):
         runner.output_lines = list(lines)

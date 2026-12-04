@@ -301,3 +301,23 @@ def test_ram_fill_needs_root_only_while_swap_is_active():
     import inspect
     source = inspect.getsource(test_plan)
     assert '"ram_fill" in keys and read_system_info().swap_enabled' in source
+
+
+def test_dcgm_cancellation_during_preflight_is_reported_as_cancelled(tmp_path, monkeypatch):
+    from hardwaretest.core import dcgm_health
+    from hardwaretest.core.test_runner import BaseTestRunner, TestParameters
+    from hardwaretest.tests.nvidia_runner import DcgmDiagnosticRunner
+
+    plan = executor(tmp_path, nvme_enabled=False)
+    runner = DcgmDiagnosticRunner(TestParameters(0), [0], 1, cancel_check=plan._cancel.is_set)
+    started = []
+
+    def check(*args):
+        plan.cancel()
+        return ["GPU-12345678-1234-1234-1234-123456789abc"], []
+
+    monkeypatch.setattr(dcgm_health, "check", check)
+    monkeypatch.setattr(BaseTestRunner, "start", lambda self: started.append(True))
+    result = plan._run_process_step("dcgm", runner)
+    assert result.status == "cancelled"
+    assert not started

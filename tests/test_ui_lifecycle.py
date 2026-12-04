@@ -709,3 +709,43 @@ def test_tab_scroll_arrows_do_not_overlap_with_application_theme(width,monkeypat
         assert all(b.width()>=24 for b in arrows)
     finally:
         window.close()
+
+
+def test_dcgm_stop_during_start_does_not_launch_diagnostic(monkeypatch, keep):
+    from hardwaretest.core import dcgm_health
+    from hardwaretest.core.test_runner import BaseTestRunner, TestParameters
+    from hardwaretest.tests.nvidia_runner import DcgmDiagnosticRunner
+
+    entered, finish = threading.Event(), threading.Event()
+    started = []
+
+    def check(*args):
+        entered.set()
+        assert finish.wait(5)
+        return ["GPU-12345678-1234-1234-1234-123456789abc"], []
+
+    monkeypatch.setattr(dcgm_health, "check", check)
+    monkeypatch.setattr(BaseTestRunner, "start", lambda self: started.append(True))
+    monkeypatch.setattr(nvidia_panel.NvidiaPanel, "_scan", lambda self: None)
+    window = _bare_window([])
+    keep(window)
+    panel = nvidia_panel.NvidiaPanel(window)
+    runner = DcgmDiagnosticRunner(TestParameters(0), [0], 1)
+    panel._runner = runner
+    panel._dcgm_start_pending = True
+    worker = nvidia_panel._DcgmStartWorker(runner, panel)
+    panel._dcgm_start_worker = worker
+    worker.failed.connect(panel._dcgm_start_failed)
+    worker_lifecycle.connect_finished(worker, lambda w: worker_lifecycle.release_worker(panel, "_dcgm_start_worker", w))
+    worker.start()
+    try:
+        _pump(entered.is_set)
+        event = _FakeEvent()
+        window.closeEvent(event)
+        assert event.ignored
+        panel._stop_diagnostic()
+    finally:
+        finish.set()
+    _pump(lambda: panel._dcgm_start_worker is None)
+    assert panel._runner is None
+    assert not started

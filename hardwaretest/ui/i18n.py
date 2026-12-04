@@ -27,6 +27,18 @@ from PySide6.QtWidgets import (
 # The source language of the UI is German.  Keeping the keys as the actual
 # source text also means that an untranslated new label stays readable.
 _EN: dict[str, str] = {
+    "DCGM-Verbindung wird geprüft …": "Checking DCGM connectivity …",
+    "DCGM-Diagnose nicht gestartet": "DCGM diagnosis not started",
+    "DCGM-Start wird abgebrochen …": "Cancelling DCGM start …",
+    "DCGM wird gestoppt und anschließend geprüft …": "Stopping DCGM and checking connectivity …",
+    "DCGM-Abbruch fehlgeschlagen: {message}": "Failed to stop DCGM: {message}",
+    "✗ DCGM-Abbruch angefordert – {failed} fehlgeschlagene Prüfung(en) bis dahin":
+        "✗ DCGM cancellation requested – {failed} failed check(s) so far",
+    "✓ DCGM-Abbruch angefordert – {passed} Prüfung(en) bis dahin bestanden":
+        "✓ DCGM cancellation requested – {passed} check(s) passed so far",
+    "? DCGM-Abbruch angefordert": "? DCGM cancellation requested",
+    "DCGM-Abbruch angefordert – kein auswertbares Teilergebnis.":
+        "DCGM cancellation requested – no evaluable partial result.",
     "Intel DCDiag starten": "Start Intel DCDiag",
     "Intel Data Center Diagnostic Tool: manueller Vordergrundtest, etwa 45 Minuten "
     "mit hoher CPU-Auslastung. Sicherheitslimit: 90 Minuten. Nicht im Gesamttest. "

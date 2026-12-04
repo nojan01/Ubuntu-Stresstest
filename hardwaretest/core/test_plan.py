@@ -41,7 +41,7 @@ from hardwaretest.tests.opendcdiag import (
     opendcdiag_available,
     runs_as_root,
 )
-from hardwaretest.tests.nvidia_runner import DcgmDiagnosticRunner, dcgmi_available
+from hardwaretest.tests.nvidia_runner import DcgmDiagnosticRunner, DcgmStartCancelled, dcgmi_available
 from hardwaretest.tests.stress_ng import StressNgRunner
 from hardwaretest.tests.vulkan_runner import VulkanStressRunner, list_vulkan_gpus, vulkan_loader_available
 
@@ -904,6 +904,8 @@ class TestPlanExecutor:
             log_fn=self._log,
             use_pkexec=False,
             language=self.config.language,
+            expected_uuids=[gpu.uuid for gpu in gpus],
+            cancel_check=lambda: self._cancel.is_set() or self._safety_triggered(),
         )
         self._attach_root(runner)
         result = self._run_process_step("dcgm", runner)
@@ -950,6 +952,12 @@ class TestPlanExecutor:
         details: list[str] = []
         try:
             runner.start()
+        except DcgmStartCancelled:
+            if self._safety_triggered():
+                return self._timed_result(key, STATUS_FAILED, started, started_at,
+                                          self._safety_message(), details)
+            return self._timed_result(key, STATUS_CANCELLED, started, started_at,
+                                      _text("Teiltest wurde abgebrochen.", self.config.language), details)
         except Exception:
             cleanup = getattr(runner, "_cleanup_job_file", None)
             if cleanup is not None:

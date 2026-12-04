@@ -85,6 +85,40 @@ class _GpuSpecsWorker(QThread):
         self.completed.emit((specs, errors))
 
 
+class _DcgmStartWorker(QThread):
+    completed = Signal()
+    failed = Signal(str)
+
+    def __init__(self, runner, parent=None) -> None:
+        super().__init__(parent)
+        self.runner = runner
+
+    def run(self) -> None:
+        try:
+            self.runner.start()
+        except Exception as exc:
+            self.failed.emit(str(exc))
+        else:
+            self.completed.emit()
+
+
+class _DcgmStopWorker(QThread):
+    completed = Signal()
+    failed = Signal(str)
+
+    def __init__(self, runner, parent=None) -> None:
+        super().__init__(parent)
+        self.runner = runner
+
+    def run(self) -> None:
+        try:
+            self.runner.stop(aborted=True)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+        else:
+            self.completed.emit()
+
+
 class NvidiaPanel(QWidget):
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -94,6 +128,10 @@ class NvidiaPanel(QWidget):
         self._telemetry_worker: Optional[_GpuTelemetryWorker] = None
         self._monitoring = False
         self._runner: Optional[DcgmDiagnosticRunner] = None
+        self._dcgm_start_worker: Optional[_DcgmStartWorker] = None
+        self._dcgm_stop_worker: Optional[_DcgmStopWorker] = None
+        self._dcgm_start_cancelled = False
+        self._dcgm_start_pending = False
         self._linux_status: Optional[LinuxNvidiaStatus] = None
         self._specs_worker: Optional[_GpuSpecsWorker] = None
         self._diag_specs: Optional[list[dict[str, str]]] = None
@@ -258,7 +296,7 @@ class NvidiaPanel(QWidget):
         layout.addWidget(stress_group)
         self.video_panel = VideoCodecPanel(
             lambda: self._gpus,
-            lambda: self._runner is None or not self._runner.is_running(), self)
+            lambda: self._runner is None, self)
         layout.addWidget(self.video_panel)
         layout.addWidget(diag_group)
         layout.addWidget(result_group, 1)
@@ -447,22 +485,46 @@ class NvidiaPanel(QWidget):
                 use_pkexec=not privilege.is_root() and privilege.tool() is not None,
                 language=language_manager.language,
                 skip_p2p=self.skip_p2p_box.isChecked(),
+                expected_uuids=[gpu.uuid for gpu in self._gpus if gpu.index in indices],
             )
-            runner.start()
         except Exception as exc:  # pragma: no cover - DCGM/polkit dependent
             QMessageBox.warning(self, language_manager.tr("DCGM-Diagnose fehlgeschlagen"), str(exc))
             return
         runner._ui_log_lines = lines
         self._runner = runner
+        self._dcgm_start_cancelled = False
+        self._dcgm_start_pending = True
         self._diag_specs = None
-        try:
-            command = " ".join(runner.build_command())
-        except Exception:  # pragma: no cover - dcgmi fehlt
-            command = "dcgmi diag"
         self._diag_meta = {"level": level, "indices": list(indices), "skip_p2p": self.skip_p2p_box.isChecked(),
-                           "started": datetime.now(), "command": command}
-        self._collect_specs(indices, self._store_diag_specs)
+                           "started": datetime.now(), "command": "dcgmi diag"}
         self.output.clear()
+        self._set_running(True)
+        self.stop_btn.setEnabled(True)
+        self.stress_stop_btn.setEnabled(False)
+        self._set_runtime_text(self.result, "DCGM-Verbindung wird geprüft …")
+        self.progress.setRange(0, 0)
+        self.progress.setVisible(True)
+        worker = _DcgmStartWorker(runner, self)
+        self._dcgm_start_worker = worker
+        worker.completed.connect(self._dcgm_started)
+        worker.failed.connect(self._dcgm_start_failed)
+        connect_finished(worker, lambda w: release_worker(self, "_dcgm_start_worker", w))
+        worker.start()
+
+    def _dcgm_started(self) -> None:
+        self._dcgm_start_pending = False
+        runner = self._runner
+        if runner is None:
+            return
+        if self._dcgm_start_cancelled:
+            self._begin_dcgm_stop()
+            return
+        indices = self._diag_meta["indices"]
+        level = self._diag_meta["level"]
+        process = runner._process
+        if process is not None and isinstance(process.args, list):
+            self._diag_meta["command"] = " ".join(map(str, process.args))
+        self._collect_specs(indices, self._store_diag_specs)
         self._set_runtime_text(self.result, "⌛ DCGM-Diagnose läuft")
         self.result.setStyleSheet("color: #ffb52e; font-size: 14px; font-weight: bold; padding: 4px;")
         self._set_runtime_text(
@@ -476,6 +538,15 @@ class NvidiaPanel(QWidget):
         self._set_running(True)
         self._start_monitoring()
         self._timer.start()
+
+    def _dcgm_start_failed(self, message: str) -> None:
+        self._dcgm_start_pending = False
+        self._runner = None
+        self.progress.setVisible(False)
+        self._set_running(False)
+        self._set_runtime_text(self.result, "DCGM-Diagnose nicht gestartet")
+        self._set_raw_text(self.diag_status, message)
+        self.output.setPlainText(message)
 
     def _start_stress(self) -> None:
         if self.video_panel._runner is not None:
@@ -613,9 +684,37 @@ class NvidiaPanel(QWidget):
             self._finish_diagnostic()
 
     def _stop_diagnostic(self) -> None:
+        if isinstance(self._runner, DcgmDiagnosticRunner):
+            if self._dcgm_start_pending:
+                self._dcgm_start_cancelled = True
+                self._runner.cancel_start()
+                self.stop_btn.setEnabled(False)
+                self._set_runtime_text(self.diag_status, "DCGM-Start wird abgebrochen …")
+            elif self._dcgm_stop_worker is None:
+                self._begin_dcgm_stop()
+            return
         if self._runner:
             self._runner.stop(aborted=True)
         self._finish_diagnostic(aborted=True)
+
+    def _begin_dcgm_stop(self) -> None:
+        self._timer.stop()
+        self.stop_btn.setEnabled(False)
+        self.stress_stop_btn.setEnabled(False)
+        self._set_runtime_text(self.diag_status, "DCGM wird gestoppt und anschließend geprüft …")
+        worker = _DcgmStopWorker(self._runner, self)
+        self._dcgm_stop_worker = worker
+        worker.completed.connect(lambda: self._finish_diagnostic(aborted=True))
+        worker.failed.connect(self._dcgm_stop_failed)
+        connect_finished(worker, lambda w: release_worker(self, "_dcgm_stop_worker", w))
+        worker.start()
+
+    def _dcgm_stop_failed(self, message: str) -> None:
+        text = language_manager.tr("DCGM-Abbruch fehlgeschlagen: {message}", message=message)
+        self._set_raw_text(self.diag_status, text)
+        self.output.append(text)
+        self.stop_btn.setEnabled(True)
+        self._timer.start()
 
     def _finish_diagnostic(self, aborted: bool = False) -> None:
         runner = self._runner
@@ -632,6 +731,8 @@ class NvidiaPanel(QWidget):
                     if failed_names else "DCGM meldet {failed} fehlgeschlagene Prüfung(en). Details stehen im Protokoll.")
         evaluation_error = runner.evaluation_error() if result is not None and result.passed else None
         report = runner.report_lines(language_manager.language)
+        if aborted:
+            report += ["", *runner.post_check_lines]
         if self._p2p_failure(runner, failed_names):
             report += ["", *self._p2p_hint_lines()]
         if runner.parsed_payload() is not None:
@@ -643,7 +744,7 @@ class NvidiaPanel(QWidget):
         if aborted and counts["fail"] > 0:
             self._set_runtime_text(
                 self.result,
-                "✗ DCGM-Diagnose ABGEBROCHEN – {failed} fehlgeschlagene Prüfung(en) bis zum Abbruch",
+                "✗ DCGM-Abbruch angefordert – {failed} fehlgeschlagene Prüfung(en) bis dahin",
                 failed=counts["fail"],
             )
             self.result.setStyleSheet("color: #ff6257; font-size: 14px; font-weight: bold; padding: 4px;")
@@ -655,7 +756,7 @@ class NvidiaPanel(QWidget):
         elif aborted and counts["pass"] > 0:
             self._set_runtime_text(
                 self.result,
-                "✓ DCGM-Diagnose ABGEBROCHEN – {passed} Prüfung(en) bis zum Abbruch bestanden",
+                "✓ DCGM-Abbruch angefordert – {passed} Prüfung(en) bis dahin bestanden",
                 passed=counts["pass"],
             )
             self.result.setStyleSheet("color: #39d353; font-size: 14px; font-weight: bold; padding: 4px;")
@@ -665,9 +766,9 @@ class NvidiaPanel(QWidget):
                 passed=counts["pass"], warned=counts["warn"], skipped=counts["skip"],
             )
         elif aborted:
-            self._set_runtime_text(self.result, "? DCGM-Diagnose abgebrochen")
+            self._set_runtime_text(self.result, "? DCGM-Abbruch angefordert")
             self.result.setStyleSheet("color: #ffb52e; font-size: 14px; font-weight: bold; padding: 4px;")
-            self._set_runtime_text(self.diag_status, "DCGM-Diagnose wurde manuell beendet – kein auswertbares Teilergebnis.")
+            self._set_runtime_text(self.diag_status, "DCGM-Abbruch angefordert – kein auswertbares Teilergebnis.")
         elif evaluation_error is not None:
             self._set_runtime_text(self.result, "✗ DCGM-Diagnose FEHLGESCHLAGEN")
             self.result.setStyleSheet("color: #ff6257; font-size: 14px; font-weight: bold; padding: 4px;")

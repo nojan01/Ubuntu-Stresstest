@@ -2,6 +2,15 @@
 
 PySide6-Anwendung zum Starten von Hardware-Stresstests für **PCs, Workstations und Server**. Nutzt bewährte Werkzeuge: `stress-ng`, `Prime95 (mprime)`, `OpenDCDiag`, `fio`. Zielplattformen sind **Ubuntu 24.04 und 26.04 (amd64)** sowie **AlmaLinux/RHEL/Rocky 9 und 10 (x86_64, RPM)**. Andere Distributionen werden nicht zugesichert. Optionale HPE-Smart-Array-Funktionen sind ausdrücklich als **HPE-spezifisch** gekennzeichnet und für normale PCs nicht erforderlich.
 
+### Neu in 0.3.22
+
+- Vor DCGM-Diagnosen werden die ausgewählten GPU-UUIDs mit `nvidia-smi` und
+  `dcgmi discovery -l` abgeglichen; bei fehlender Verbindung startet die Diagnose
+  nicht. Nach einem manuellen Abbruch wird die Verbindung erneut geprüft. Diese
+  Nachprüfung bestätigt nicht, dass die Diagnose tatsächlich beendet wurde.
+  Der DCGM-Dienst wird nicht automatisch neu gestartet. CUDA- und Videotests
+  bleiben unabhängig von DCGM.
+
 ### Optional im privaten ISO: Intel DCDiag
 
 Der eigene Reiter **Intel DCDiag** erscheint nur, wenn das CPU-Inventar

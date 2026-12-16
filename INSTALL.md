@@ -1,6 +1,10 @@
 # Hardwaretest – Installationsanleitung
 
-## Hinweise zu Version 0.3.26
+## Hinweise zu Version 0.3.27
+
+Nach dem Update alle laufenden Hardwaretest-Fenster schließen und die Anwendung
+neu starten. Der Passwortdialog verwendet dann wieder die mitgelieferten
+Bibliotheken. Eine Änderung am OpenSSL des Betriebssystems ist nicht erforderlich.
 
 - Der fio-Dateitest nutzt einen privaten Unterordner im gewählten Zielordner.
   Bei Schreiblast ist die Dauer eine Mindestdauer. Der letzte CRC32C-Prüfzyklus läuft zu Ende.
@@ -47,7 +51,7 @@ ist eine ältere Alternative für den Quellcode.
 
 ## 2. Installation per .deb-Paket (empfohlen)
 
-1. `hardwaretest_0.3.26_amd64.deb` herunterladen.
+1. `hardwaretest_0.3.27_amd64.deb` herunterladen.
 2. Die Datei im Dateimanager doppelt anklicken.
 3. Im Paketinstallationsprogramm **Installieren** wählen und das
    Administratorkennwort eingeben.
@@ -78,7 +82,7 @@ sudo apt remove hardwaretest
 
 ```bash
 sudo mkdir -p /opt/hardwaretest
-sudo unzip Hardwaretest-v0.3.26.zip -d /opt/hardwaretest
+sudo unzip Hardwaretest-v0.3.27.zip -d /opt/hardwaretest
 ```
 
 ### Schritt 2 – In das Projektverzeichnis wechseln
@@ -132,7 +136,7 @@ Nach erfolgreicher Installation:
 ## 4. Inhalt des Installations-Zips
 
 ```
-Hardwaretest-v0.3.26.zip
+Hardwaretest-v0.3.27.zip
 ├── INSTALL.md                       ← diese Anleitung
 ├── README.md                        ← Feature-Übersicht
 ├── pyproject.toml                   ← Python-Projektdefinition

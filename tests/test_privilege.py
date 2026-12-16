@@ -37,7 +37,22 @@ def test_sudo_preferred_with_askpass(monkeypatch, which, tmp_path):
     mode = os.stat(askpass).st_mode
     assert mode & stat.S_IXUSR and not mode & (stat.S_IRWXG | stat.S_IRWXO)
     content = Path(askpass).read_text(encoding="utf-8")
-    assert content.startswith("#!/bin/sh\nexec ") and content.rstrip().endswith('--askpass "$@"')
+    assert content.startswith("#!/bin/sh\nexport PYINSTALLER_RESET_ENVIRONMENT=1\nexec ") and content.rstrip().endswith('--askpass "$@"')
+
+
+def test_askpass_resets_only_the_child_environment(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setenv("_PYI_PARENT_PROCESS_LEVEL", "1")
+    monkeypatch.delenv("LD_LIBRARY_PATH", raising=False)
+    monkeypatch.delenv("PYINSTALLER_RESET_ENVIRONMENT", raising=False)
+    probe = (
+        "import os, sys; "
+        "assert os.environ['PYINSTALLER_RESET_ENVIRONMENT'] == '1'; "
+        "assert sys.argv[1:] == ['--askpass', 'Test prompt']"
+    )
+    monkeypatch.setattr(privilege, "self_command_for_user", lambda: [sys.executable, "-c", probe])
+    subprocess.run([privilege.askpass_path(), "Test prompt"], check=True, timeout=10)
+    assert "PYINSTALLER_RESET_ENVIRONMENT" not in os.environ
 
 
 def test_pkexec_fallback_without_sudo(monkeypatch, which):

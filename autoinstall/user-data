@@ -5,7 +5,7 @@
 #  Vollautomatische Installation: Ubuntu Server + XFCE4 + Hardwaretest
 #  Für HPE iLO Virtual Media, USB-Boot oder PXE.
 #
-#  Benutzer: testuser / hardwaretest
+#  Benutzer: testuser
 # =============================================================================
 autoinstall:
   version: 1
@@ -34,14 +34,13 @@ autoinstall:
   identity:
     hostname: hardwaretest
     username: testuser
-    # Passwort "hardwaretest" (SHA-512 Hash)
-    # Generiert mit: openssl passwd -6 hardwaretest
-    password: "$6$rounds=4096$randomsalt123456$Y9Y3Nw8jXGxQx0F5R7Kj5v8ZCm3TgXqE4PaL6D2Z1wQ0xRmV7nBh5iS3kU9oP8cW4fJ6gH2tA1dM0eN7vR3bX/"
+    # Locked template. The ISO builder inserts a deployment-specific password hash.
+    password: "!"
 
   # ── SSH-Server mitinstallieren ─────────────────────────────────────────────
   ssh:
     install-server: true
-    allow-pw: true
+    allow-pw: false
 
   # ── Zusätzliche Pakete ─────────────────────────────────────────────────────
   packages:
@@ -84,29 +83,17 @@ autoinstall:
 
   # ── Late Commands: Hardwaretest einrichten ─────────────────────────────────
   late-commands:
-    # --- LightDM Auto-Login einrichten ---
     - |
-      mkdir -p /target/etc/lightdm/lightdm.conf.d
-      cat > /target/etc/lightdm/lightdm.conf.d/50-autologin.conf <<'AUTOLOGIN'
-      [Seat:*]
-      autologin-user=testuser
-      autologin-user-timeout=0
-      AUTOLOGIN
-
-    # --- Hardwaretest von lokalem Server herunterladen und installieren ---
-    #     ANPASSEN: IP-Adresse des HTTP-Servers mit dem ZIP
-    - curtin in-target -- bash -c 'mkdir -p /opt/Hardwaretest'
-    - |
-      if [ -f /cdrom/hardwaretest/Hardwaretest-v0.2.1.zip ]; then
-        cp /cdrom/hardwaretest/Hardwaretest-v0.2.1.zip /target/tmp/
-      fi
-    - curtin in-target -- bash -c '
-        if [ -f /tmp/Hardwaretest-v0.2.1.zip ]; then
-          unzip -o /tmp/Hardwaretest-v0.2.1.zip -d /opt/Hardwaretest
-          cd /opt/Hardwaretest && bash scripts/install_hardwaretest.sh --yes
-          rm -f /tmp/Hardwaretest-v0.2.1.zip
-        fi
+      set -eu
+      install -m 0600 /cdrom/hardwaretest/Hardwaretest.zip /target/root/Hardwaretest.zip
+      curtin in-target -- bash -euc '
+        getent passwd testuser >/dev/null
+        mkdir -p /opt/Hardwaretest
+        unzip -oq /root/Hardwaretest.zip -d /opt/Hardwaretest
+        cd /opt/Hardwaretest
+        SUDO_USER=testuser DEBIAN_FRONTEND=noninteractive bash scripts/install_hardwaretest.sh --yes
+        test -x .venv/bin/python
+        .venv/bin/python -m hardwaretest --version
+        rm /root/Hardwaretest.zip
+        systemctl set-default graphical.target
       '
-
-    # --- Default Boot-Target auf graphisch setzen ---
-    - curtin in-target -- systemctl set-default graphical.target

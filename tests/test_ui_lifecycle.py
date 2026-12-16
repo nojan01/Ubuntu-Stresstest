@@ -432,9 +432,10 @@ def test_fastfetch_output_is_shown(monkeypatch, keep):
 def test_unmount_runs_asynchronously_and_reenables_controls(monkeypatch, keep):
     from hardwaretest.ui.widgets import disk_panel
 
-    monkeypatch.setattr(disk_panel.DeviceDiskPanel, "_scan_block_devices", lambda self: [])
+    monkeypatch.setattr(disk_panel, "scan_devices", lambda: [])
     panel = disk_panel.DeviceDiskPanel()
     keep(panel)
+    _pump(lambda: panel._scan is None)
     lsblk_json = json.dumps({"blockdevices": [
         {"name": "sdz", "type": "disk", "mountpoints": [None],
          "children": [{"name": "sdz1", "type": "part", "mountpoints": ["/mnt/a"]},
@@ -455,7 +456,7 @@ def test_unmount_runs_asynchronously_and_reenables_controls(monkeypatch, keep):
     refreshed = []
     monkeypatch.setattr(panel, "_refresh_device_list", lambda: refreshed.append(True))
     panel._unmount_device_dialog()
-    assert panel._unmount_process is not None
+    assert panel._scan is not None
     assert not panel.unmount_btn.isEnabled()
     _pump(lambda: panel._unmount_process is None and refreshed)
     assert [c[0] for c in calls] == ["pkexec", "pkexec"]
@@ -606,7 +607,8 @@ def test_ilo_dialog_failure_then_retry_clears_password_and_stays_responsive(monk
             self.address=address
             made.append(self)
         def login(self, username, password):
-            if password == 'wrong': raise IloError('HTTP 401')
+            if password == 'wrong':
+                raise IloError('HTTP 401')
             self.connected=True
         def close(self): self.connected=False
     dialog=ilo_login.IloLoginDialog(session_factory=lambda:Session(''))
@@ -636,9 +638,11 @@ def test_ilo_panel_logout_and_shutdown_forget_session(monkeypatch, keep):
     keep(panel)
     class Session:
         connected=True
-        available_logs=['IML','IEL']
+        available_logs=('IML', 'IEL')
         closed=False
-        def close(self): self.connected=False; self.closed=True
+        def close(self):
+            self.connected = False
+            self.closed = True
     session=Session()
     panel._ilo_session=session
     panel._update_ilo_controls()
@@ -656,12 +660,14 @@ def test_detected_gen12_requests_local_login_once_and_skips_gen11(monkeypatch,ke
     from hardwaretest.ui.widgets import proliant_panel
     monkeypatch.setattr(proliant_panel.ipmi,'is_proliant',lambda:False)
     monkeypatch.setattr(proliant_panel.ipmi,'ipmi_available',lambda:False)
-    panel=proliant_panel.ProliantPanel();keep(panel)
+    panel=proliant_panel.ProliantPanel()
+    keep(panel)
     panel._proliant=True
     calls=[]
     monkeypatch.setattr(panel,'ilo_login',lambda:calls.append('login'))
     monkeypatch.setattr(proliant_panel.ipmi,'system_identity',lambda:{'product':'Synergy 480 Gen12'})
-    panel._prompt_ilo7();panel._prompt_ilo7()
+    panel._prompt_ilo7()
+    panel._prompt_ilo7()
     assert calls==['login']
     panel._ilo_prompted=False
     monkeypatch.setattr(proliant_panel.ipmi,'system_identity',lambda:{'product':'ProLiant DL380 Gen11'})
@@ -673,7 +679,8 @@ def test_cancelled_ilo7_login_is_not_automatically_repeated(monkeypatch,keep):
     from hardwaretest.ui.widgets import proliant_panel
     monkeypatch.setattr(proliant_panel.ipmi,'is_proliant',lambda:False)
     monkeypatch.setattr(proliant_panel.ipmi,'ipmi_available',lambda:False)
-    panel=proliant_panel.ProliantPanel();keep(panel)
+    panel=proliant_panel.ProliantPanel()
+    keep(panel)
     panel._proliant=True
     monkeypatch.setattr(proliant_panel.ipmi,'system_identity',lambda:{'product':'Synergy 480 Gen12'})
     shown=[]
@@ -682,7 +689,8 @@ def test_cancelled_ilo7_login_is_not_automatically_repeated(monkeypatch,keep):
         def exec(self):return proliant_panel.QDialog.DialogCode.Rejected
         def deleteLater(self):pass
     monkeypatch.setattr(proliant_panel,'IloLoginDialog',Dialog)
-    panel._prompt_ilo7();panel._prompt_ilo7()
+    panel._prompt_ilo7()
+    panel._prompt_ilo7()
     assert len(shown)==1 and panel._ilo_session is None
     panel.ilo_login()
     assert len(shown)==2
@@ -696,9 +704,12 @@ def test_tab_scroll_arrows_do_not_overlap_with_application_theme(width,monkeypat
     monkeypatch.setattr(mw,'update_check_disabled',lambda:True)
     monkeypatch.setattr(mw.ipmi,'is_proliant',lambda:False)
     monkeypatch.setattr(mw.ipmi,'ipmi_available',lambda:False)
-    window=mw.MainWindow();keep(window)
+    window=mw.MainWindow()
+    keep(window)
     try:
-        window.resize(width,500);window.show();_APP.processEvents()
+        window.resize(width,500)
+        window.show()
+        _APP.processEvents()
         bar=window._tabs.tabBar()
         arrows=[b for b in bar.findChildren(QToolButton) if b.objectName() in ('ScrollLeftButton','ScrollRightButton')]
         assert len(arrows)==2

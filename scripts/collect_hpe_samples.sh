@@ -119,7 +119,7 @@ if tar czf "$TAR" "$OUT"; then
   log "== Fertig: $TAR =="
   log "Bitte das Archiv in das Repository nach tests/fixtures/hpe/ kopieren (Seriennummern werden dort anonymisiert)."
   log "Übersicht:"
-  ls -la "$OUT" | sed 's/^/  /'
+  find "$OUT" -maxdepth 1 -ls | sed 's/^/  /'
 else
   log "tar fehlgeschlagen – Ordner $OUT bleibt bestehen."
 fi

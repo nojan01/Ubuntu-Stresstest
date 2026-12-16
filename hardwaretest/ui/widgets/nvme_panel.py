@@ -653,6 +653,7 @@ class NvmePanel(QWidget):
                 io_depth=32,
                 use_pkexec=True,
                 total_bytes=sum(device.size_bytes for device in devices),
+                device_sizes={d.namespace_path: d.size_bytes for d in devices},
             ),
             "Vollständiger NVMe-Lese-Test läuft – alle Blöcke werden gelesen …",
             timed=True,

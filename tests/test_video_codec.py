@@ -33,13 +33,15 @@ def test_failure_classification(detail,status):
 
 
 def test_hashes_require_frames_and_compare_image_data():
-    with pytest.raises(video.CommandError):video.frame_hashes('# header only')
+    with pytest.raises(video.CommandError):
+        video.frame_hashes('# header only')
     assert video.frame_hashes('0, 0, 0, 1, 42, abc\n')==[(42,'abc')]
     assert video.frame_hashes('0, 1, 1, 1, 42, def\n')!=[(42,'abc')]
 
 
 def test_missing_ssim_is_not_a_pass():
-    with pytest.raises(video.CommandError):video.quality_score('processing ended')
+    with pytest.raises(video.CommandError):
+        video.quality_score('processing ended')
     assert video.quality_score('SSIM Y:0.99 All:0.978 (16.5)')==.978
 
 
@@ -54,7 +56,8 @@ def test_bundled_vectors_are_complete_and_untampered():
 
 @pytest.mark.parametrize('outcome,expected', [('ok',0),('corrupt',1),('missing',2),('unsupported',2)])
 def test_worker_never_falls_back_to_software_or_hides_incomplete_checks(tmp_path,monkeypatch,capsys,outcome,expected):
-    clip=tmp_path/'clip.mkv';clip.write_bytes(b'synthetic fixture')
+    clip=tmp_path/'clip.mkv'
+    clip.write_bytes(b'synthetic fixture')
     (tmp_path/'manifest.json').write_text(json.dumps({'h264':{'file':clip.name,'frames':1,
         'sha256':hashlib.sha256(clip.read_bytes()).hexdigest()}}))
     monkeypatch.setattr(video.shutil,'which',lambda *a,**k:'/usr/bin/ffmpeg')
@@ -65,9 +68,12 @@ def test_worker_never_falls_back_to_software_or_hides_incomplete_checks(tmp_path
         assert env['CUDA_VISIBLE_DEVICES'] in ('GPU-first', 'GPU-second')
         assert 'LD_LIBRARY_PATH' not in env
         gpu=any('_nvenc' in str(x) or '_cuvid' in str(x) for x in command)
-        if gpu and outcome=='missing':raise video.CommandError('Cannot load libcuda.so.1')
-        if gpu and outcome=='unsupported':raise video.CommandError('Codec not supported')
-        if 'ssim' in ' '.join(command):return '', 'SSIM Y:1.0 All:0.99 (20)'
+        if gpu and outcome=='missing':
+            raise video.CommandError('Cannot load libcuda.so.1')
+        if gpu and outcome=='unsupported':
+            raise video.CommandError('Codec not supported')
+        if 'ssim' in ' '.join(command):
+            return '', 'SSIM Y:1.0 All:0.99 (20)'
         if 'framemd5' in command:
             value='bad' if gpu and outcome=='corrupt' else 'abc'
             return f'0, 0, 0, 1, 42, {value}\n',''
@@ -98,7 +104,9 @@ def test_cancellation_terminates_a_running_child(monkeypatch):
 
 
 def test_stress_rotates_all_cases_and_cleans_children(monkeypatch):
-    clock=[0.0];commands=[];terminated=[]
+    clock=[0.0]
+    commands=[]
+    terminated=[]
     monkeypatch.setattr(video,'STOP',False)
     monkeypatch.setattr(video.time,'monotonic',lambda:clock[0])
     monkeypatch.setattr(video.time,'sleep',lambda n:clock.__setitem__(0,clock[0]+n))
@@ -135,7 +143,8 @@ def test_ui_does_not_turn_missing_or_partial_results_into_success(monkeypatch,st
         params=SimpleNamespace(duration_seconds=0),streams=2,events=[],comparison=SimpleNamespace(rows=lambda models: []))
     panel._finish()
     assert reports[-1].status==expected
-    panel.deleteLater();app.processEvents()
+    panel.deleteLater()
+    app.processEvents()
 
 
 def test_incomplete_exit_keeps_ras_errors_but_is_never_passed():
@@ -151,7 +160,8 @@ def test_incomplete_exit_keeps_ras_errors_but_is_never_passed():
         result=runner.get_result()
         assert not result.passed
         assert result.errors==ras_errors
-        if not ras_errors:assert result.status_text=='NICHT VOLLSTÄNDIG GEPRÜFT'
+        if not ras_errors:
+            assert result.status_text=='NICHT VOLLSTÄNDIG GEPRÜFT'
 
 
 def test_panel_appends_only_unseen_events():

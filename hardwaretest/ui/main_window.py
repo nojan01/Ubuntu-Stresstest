@@ -136,7 +136,11 @@ class MainWindow(QMainWindow):
         self._test_panels = [ram_panel, prime_panel, opendcdiag_panel, mem_ctrl_panel, mem_fill_panel,
                              file_disk_panel, device_disk_panel, destructive_disk_panel,
                              nvme_panel, nvidia_panel, gpu_panel, network_panel, test_plan_panel]
-        self._stop_callbacks = [panel.stop_test for panel in self._test_panels[:8]] + [
+        self._stop_callbacks = [
+            (lambda panel=panel: panel.stop_test(safety=True))
+            if panel in (ram_panel, prime_panel, mem_ctrl_panel, mem_fill_panel) else panel.stop_test
+            for panel in self._test_panels[:8]
+        ] + [
             nvme_panel._stop_io_test, nvidia_panel._stop_diagnostic, gpu_panel.stop_test,
             network_panel._stop, test_plan_panel._stop,
         ]
@@ -239,8 +243,10 @@ class MainWindow(QMainWindow):
             plan = getattr(self, "_test_plan_panel", None)
             plan_running = panel is plan and getattr(plan, "_worker", None) is not None
             allow_ram = panel is getattr(self, "_ram_fill_panel", None) or plan_running
+            active = any(getattr(panel, name, None) is not None and getattr(panel, name).is_running()
+                         for name in ("runner", "_runner", "_io_runner"))
             panel.setEnabled(not (self._filesystem_active or self._temperature_lock
-                                  or (ram_lock and not allow_ram)))
+                                  or (ram_lock and not allow_ram and not active)))
         if hasattr(self, "system_panel"):
             self.system_panel.setEnabled(not ram_lock)
         if hasattr(self, "filesystem_panel"):

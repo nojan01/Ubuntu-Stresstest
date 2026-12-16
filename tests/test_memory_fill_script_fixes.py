@@ -24,7 +24,7 @@ def _failing_fill(exc_factory, bad_chunk=2):
 
 # --- Befund 1: abgebrochene Fill-Worker --------------------------------------
 
-@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+@pytest.mark.worker_process
 def test_failed_fill_worker_fails_instead_of_partial_coverage(monkeypatch):
     chunks = _chunks(4)
     builder = mfs._const_byte_builder(0xA5)
@@ -39,7 +39,7 @@ def test_failed_fill_worker_fails_instead_of_partial_coverage(monkeypatch):
     mfs._free_chunks(chunks)
 
 
-@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+@pytest.mark.worker_process
 def test_fill_worker_out_of_memory_is_inconclusive(monkeypatch):
     chunks = _chunks(4)
     builder = mfs._const_byte_builder(0xA5)
@@ -52,7 +52,7 @@ def test_fill_worker_out_of_memory_is_inconclusive(monkeypatch):
     mfs._free_chunks(chunks)
 
 
-@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+@pytest.mark.worker_process
 def test_failed_verify_worker_reports_reason(monkeypatch):
     chunks = _chunks(4)
     builder = mfs._const_byte_builder(0x5A)
@@ -82,7 +82,7 @@ def test_worker_exit_reason_classification():
     assert code == 1 and "ValueError: x" in text
 
 
-@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+@pytest.mark.worker_process
 def test_run_cycles_is_inconclusive_after_fill_worker_out_of_memory(monkeypatch, capsys):
     monkeypatch.setattr(mfs, "_usable_cpus", lambda: 2)
     monkeypatch.setattr(mfs, "_min_reserve_mb", lambda: 0)
@@ -96,7 +96,7 @@ def test_run_cycles_is_inconclusive_after_fill_worker_out_of_memory(monkeypatch,
     assert "BESTANDEN" not in out
 
 
-@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+@pytest.mark.worker_process
 def test_run_cycles_fails_after_fill_worker_crash(monkeypatch, capsys):
     monkeypatch.setattr(mfs, "_usable_cpus", lambda: 2)
     monkeypatch.setattr(mfs, "_min_reserve_mb", lambda: 0)
@@ -228,6 +228,7 @@ def _run_with_drops(monkeypatch, total_mb: int, drop: int):
                           chunk_mb=1, quick=True, pause_seconds=0)
 
 
+@pytest.mark.worker_process
 def test_low_coverage_is_inconclusive(monkeypatch, capsys):
     rc = _run_with_drops(monkeypatch, total_mb=10, drop=4)
     out = capsys.readouterr().out
@@ -239,6 +240,7 @@ def test_low_coverage_is_inconclusive(monkeypatch, capsys):
     assert "ERGEBNIS: NICHT AUSSAGEKRÄFTIG" in out and "BESTANDEN" not in out
 
 
+@pytest.mark.worker_process
 def test_sufficient_coverage_still_passes_and_reports_dropped(monkeypatch, capsys):
     rc = _run_with_drops(monkeypatch, total_mb=20, drop=1)
     out = capsys.readouterr().out

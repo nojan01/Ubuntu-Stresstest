@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import os
 import shutil
-import subprocess
 import tempfile
 from collections import Counter
 from dataclasses import dataclass, field
@@ -48,25 +46,11 @@ def opendcdiag_available() -> bool:
     return Path(default_opendcdiag_path()).is_file()
 
 
-def sudo_allowed(binary: str) -> bool:
-    """True, wenn ``sudo -n`` das Binary ohne Passwort als root starten darf.
-
-    Das .deb liefert dafür /etc/sudoers.d/hardwaretest-opendcdiag mit. ``sudo -n -l``
-    taugt nicht als Prüfung: Es meldet Erfolg, obwohl ein Passwort nötig wäre.
-    """
-    if os.geteuid() == 0 or not shutil.which("sudo"):
-        return False
-    try:
-        return subprocess.run(
-            ["sudo", "-n", binary, "--version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            timeout=5, check=False,
-        ).returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        return False
-
-
-def runs_as_root(binary: str) -> bool:
-    return os.geteuid() == 0 or sudo_allowed(binary)
+def bundled_binary(binary: str) -> bool:
+    return binary in {
+        str(resource_path("vendor", "opendcdiag", name))
+        for name in ("opendcdiag", "opendcdiag-generic")
+    }
 
 
 @dataclass
@@ -135,7 +119,10 @@ def parse_report(data: object) -> OpenDcDiagReport:
             if cpu != "CPU ?":
                 cpus.add(cpu)
     report.failed_cpus = sorted(cpus)
-    if report.exit in {"fail", "invalid"} and not report.failures:
+    if report.exit == "pass" and not report.failures:
+        if not report.counts["pass"] or set(report.counts) - {"pass", "skip"}:
+            report.failures.append("OpenDCDiag: keine vollständige, auswertbare Prüfung.")
+    elif report.exit != "pass" and not report.failures:
         report.failures.append(f"OpenDCDiag exit: {report.exit}")
     return report
 
@@ -170,13 +157,9 @@ class OpenDcDiagRunner(BaseTestRunner):
         super().__init__(params, **kwargs)
         self.cpuset = cpuset.strip()
         self.report: Optional[OpenDcDiagReport] = None
-        # Ohne Root-Sitzung root per "sudo -n" nutzen, sofern ohne Passwort erlaubt.
-        self.use_sudo = True
-        self._sudo = False
 
     def build_command(self) -> List[str]:
         cmd = [
-            *(["sudo", "-n"] if self._sudo else []),
             self.binary_path,
             "-T", f"{max(1, int(self.params.duration_seconds))}s",
             "--strict-runtime",
@@ -194,7 +177,6 @@ class OpenDcDiagRunner(BaseTestRunner):
         self._tmp_dir = Path(tempfile.mkdtemp(prefix="hardwaretest-opendcdiag-"))
         self.yaml_path = self._tmp_dir / "opendcdiag.yaml"
         self._work_dir = str(self._tmp_dir)
-        self._sudo = self.use_sudo and self.root_broker is None and sudo_allowed(self.binary_path)
         try:
             super().start()
         except Exception:
@@ -220,6 +202,9 @@ class OpenDcDiagRunner(BaseTestRunner):
             elif not self._aborted:
                 self._remember_error("OpenDCDiag-Protokoll fehlt oder ist nicht lesbar.")
         super()._finalize_result()
+
+    def _cleanup_after_output(self) -> None:
+        self._remove_tmp_dir()
 
     def _remove_tmp_dir(self) -> None:
         tmp_dir, self._tmp_dir = self._tmp_dir, None

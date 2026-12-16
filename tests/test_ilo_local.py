@@ -59,7 +59,8 @@ def test_broker_local_login_read_clear_logout_and_secret_transport(tmp_path,monk
     cache=None
     try:
         session=LocalIloSession(broker)
-        with pytest.raises(RuntimeError):session.login('reader','wrong-secret')
+        with pytest.raises(RuntimeError):
+            session.login('reader','wrong-secret')
         # Vendor errors must never include the password in returned diagnostics.
         result=broker.ilo_local('login','reader','wrong-secret')
         assert 'wrong-secret' not in result.stdout+result.stderr
@@ -78,7 +79,8 @@ def test_broker_local_login_read_clear_logout_and_secret_transport(tmp_path,monk
         assert session.connected
         session.close()
         for operation in ('factorydefaults','login --url=evil','run'):
-            with pytest.raises(ValueError):broker.ilo_local(operation)
+            with pytest.raises(ValueError):
+                broker.ilo_local(operation)
     finally:
         broker.close()
     assert cache is not None and not cache.exists()
@@ -87,9 +89,11 @@ def test_broker_local_login_read_clear_logout_and_secret_transport(tmp_path,monk
 def test_local_session_marks_expired_login_and_keeps_other_commands():
     class Broker:
         def ilo_local(self,op,*args):
-            if op=='login':return subprocess.CompletedProcess([],0,'OK','')
+            if op=='login':
+                return subprocess.CompletedProcess([],0,'OK','')
             return subprocess.CompletedProcess([],1,'','HTTP 401 unauthorized')
-    session=LocalIloSession(Broker());session.login('reader','private')
+    session=LocalIloSession(Broker())
+    session.login('reader','private')
     runner=session.runner(lambda cmd,**kw:subprocess.CompletedProcess(cmd,0,'local',''))
     assert runner(['dmidecode','-t','system']).stdout=='local'
     assert runner(ipmi.ILOREST_IML_CMD).returncode==1

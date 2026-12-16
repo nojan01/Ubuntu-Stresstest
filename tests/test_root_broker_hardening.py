@@ -72,9 +72,15 @@ def test_monitoring_ipmi_fans_through_root_broker(tmp_path):
 # ----------------------------------------------------------------- Befund 1: fio-Jobdatei
 
 
-def test_fio_job_is_written_by_root_script_from_checked_tokens(tmp_path):
+@pytest.fixture
+def fake_block(monkeypatch):
+    monkeypatch.setattr(root_broker, "ROOT_BROKER_SCRIPT", root_broker.ROOT_BROKER_SCRIPT.replace(
+        '[ -b "$v" ]', '[ "$v" = /dev/sdzz ]'))
+
+
+def test_fio_job_is_written_by_root_script_from_checked_tokens(tmp_path, fake_block):
     broker = _broker(tmp_path)
-    tokens = ["--eta=always", "@hardwaretest", "filename=/dev/null", "size=64M", "rw=read",
+    tokens = ["--eta=always", "@hardwaretest", "filename=/dev/sdzz", "size=64M", "rw=read",
               "bs=128k", "runtime=5", "time_based=1", "ioengine=psync", "iodepth=4",
               "numjobs=2", "direct=1", "group_reporting=1"]
     job = broker.submit_fio_job(tokens)
@@ -84,12 +90,12 @@ def test_fio_job_is_written_by_root_script_from_checked_tokens(tmp_path):
     out = completed.stdout
     body = out.split("--- job ---\n", 1)[1].split("--- end ---")[0]
     assert body.strip().splitlines() == [
-        "[hardwaretest]", "filename=/dev/null", "size=64M", "rw=read", "bs=128k", "runtime=5",
+        "[hardwaretest]", "filename=/dev/sdzz", "size=64M", "rw=read", "bs=128k", "runtime=5",
         "time_based=1", "ioengine=psync", "iodepth=4", "numjobs=2", "direct=1",
         "group_reporting=1",
     ]
     args = out.splitlines()[0]
-    assert args.startswith("ARGS: --eta=always ")
+    assert args.startswith("ARGS: --readonly --allow_file_create=0 --eta=always ")
     assert "/jobs/" in args and args.endswith(".fio")
     # Jobdatei und Verzeichnis gehören dem Root-Skript und sind privat.
     assert "JOBFILE-MODE: 600" in out
@@ -97,41 +103,46 @@ def test_fio_job_is_written_by_root_script_from_checked_tokens(tmp_path):
 
 
 @pytest.mark.parametrize("bad", [
-    ["@x", "filename=/dev/null", "exec_prerun=/bin/sh"],
-    ["@x", "filename=/dev/null", "exec_postrun=id"],
-    ["@x", "filename=/dev/null", "ioengine=exec"],
-    ["@x", "filename=/dev/null", "ioengine=external:/tmp/evil.so"],
+    ["@x", "filename=/dev/sdzz", "exec_prerun=/bin/sh"],
+    ["@x", "filename=/dev/sdzz", "exec_postrun=id"],
+    ["@x", "filename=/dev/sdzz", "ioengine=exec"],
+    ["@x", "filename=/dev/sdzz", "ioengine=external:/tmp/evil.so"],
     ["@x", "filename=relative/path"],
     ["@x", "filename=/tmp/../etc/passwd"],
     ["@x", "filename=/dev//null"],
-    ["@x", "filename=/dev/null", "write_iolog=/etc/x"],
-    ["@x", "filename=/dev/null", "output=/etc/x"],
-    ["@x", "filename=/dev/null", "--output=/etc/x"],
-    ["@x", "filename=/dev/null", "--exec_prerun=id"],
-    ["@x", "filename=/dev/null", "rw=write;id"],
-    ["@x", "filename=/dev/null", "rw=trim"],
-    ["@x", "filename=/dev/null", "size=10M$(id)"],
-    ["filename=/dev/null"],  # key=value vor dem ersten Abschnitt
+    ["@x", "filename=/dev/sdzz", "write_iolog=/etc/x"],
+    ["@x", "filename=/dev/sdzz", "output=/etc/x"],
+    ["@x", "filename=/dev/sdzz", "--output=/etc/x"],
+    ["@x", "filename=/dev/sdzz", "--exec_prerun=id"],
+    ["@x", "filename=/dev/sdzz", "rw=write;id"],
+    ["@x", "filename=/dev/sdzz", "rw=trim"],
+    ["@x", "filename=/dev/sdzz", "size=10M$(id)"],
+    ["filename=/dev/sdzz"],  # key=value vor dem ersten Abschnitt
+    ["@x", "filename=/dev/null"],
+    ["@x", "filename=/dev/sdzz", "unlink=1"],
+    ["@x", "filename=/dev/sdzz", "rw=write"],
+    ["@x", "filename=/dev/sdzz", "allow_file_create=1"],
+    ["@x", "filename=/dev/sdzz", "@missing"],
     ["@x"],  # keine Datei
     ["@x", "filename=/home/user/file", "rw=write"],  # Schreiben nur auf /dev/*
     ["@x", "filename=/home/user/file", "rw=randrw"],
-    ["@x", "filename=/dev/null", "verify=crc32c", "verify_pattern=0xdeadbeef"],
+    ["@x", "filename=/dev/sdzz", "verify=crc32c", "verify_pattern=0xdeadbeef"],
 ])
-def test_fio_job_rejects_dangerous_tokens(tmp_path, bad):
+def test_fio_job_rejects_dangerous_tokens(tmp_path, bad, fake_block):
     broker = _broker(tmp_path)
     with pytest.raises(RuntimeError):
         broker.submit_fio_job(bad)
     # Die Sitzung bleibt nach einer Ablehnung benutzbar.
-    job = broker.submit_fio_job(["@ok", "filename=/dev/null", "rw=read"])
+    job = broker.submit_fio_job(["@ok", "filename=/dev/sdzz", "rw=read"])
     assert broker._run_job(job, ["fio"], timeout=10).returncode == 0
     broker.close()
 
 
-def test_fio_read_from_regular_file_is_allowed_but_write_is_not(tmp_path):
+def test_fio_rejects_regular_files(tmp_path):
     broker = _broker(tmp_path)
     path = str(tmp_path / "data.bin")
-    job = broker.submit_fio_job(["@r", f"filename={path}", "rw=randread"])
-    assert broker._run_job(job, ["fio"], timeout=10).returncode == 0
+    with pytest.raises(RuntimeError):
+        broker.submit_fio_job(["@r", f"filename={path}", "rw=randread"])
     with pytest.raises(RuntimeError):
         broker.submit_fio_job(["@w", f"filename={path}", "rw=randwrite"])
     broker.close()
@@ -142,7 +153,7 @@ def test_fio_is_not_accepted_as_plain_run_command(tmp_path):
     with pytest.raises(RuntimeError):
         broker.submit(["fio", "/dev/null"])
     with pytest.raises(RuntimeError):
-        broker.submit(["fio", "--name=x", "--filename=/dev/null"])
+        broker.submit(["fio", "--name=x", "--filename=/dev/sdzz"])
     broker.close()
 
 
@@ -169,8 +180,7 @@ def _pid_alive(pid):
 
 def test_kill_terminates_whole_process_group_including_stubborn_child(tmp_path):
     broker = _broker(tmp_path)
-    job = broker.submit_fio_job(["@x", "filename=/dev/null"])  # nur, um die Sitzung zu starten
-    broker.done(job)
+    broker.start()
     job = broker.submit(["dcgmi", "stress"])
     relay = subprocess.Popen(broker.relay_command(job), stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, text=True)
@@ -408,12 +418,12 @@ def test_job_directory_and_fifo_permissions(tmp_path, monkeypatch):
     assert not os.path.exists(work), "EXIT-Trap muss das Arbeitsverzeichnis entfernen"
 
 
-def test_runtime_dir_with_wrong_permissions_falls_back_to_tmp(tmp_path, monkeypatch):
+def test_runtime_dir_with_wrong_permissions_falls_back_to_tmp(tmp_path, monkeypatch, fake_block):
     runtime = tmp_path / "runtime"
     runtime.mkdir(mode=0o755)
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
     broker = _broker(tmp_path)
-    job = broker.submit_fio_job(["@x", "filename=/dev/null"])
+    job = broker.submit_fio_job(["@x", "filename=/dev/sdzz"])
     work = os.path.dirname(job)
     assert os.path.dirname(work) != str(runtime)
     broker._run_job(job, ["fio"], timeout=10)
@@ -469,7 +479,9 @@ def test_swapoff_and_swapon_are_limited_to_all_or_absolute_paths(tmp_path):
     broker = _broker(tmp_path)
     broker.start()
     assert broker.run(["swapoff", "-a"], timeout=10).stdout.strip() == "swapoff -a"
-    assert broker.run(["swapon", "-a"], timeout=10).stdout.strip() == "swapon -a"
+    with pytest.raises(RuntimeError):
+        broker.run(["swapon", "-a"], timeout=10)
+    assert broker.run(["swapon", "-p", "10", "/swap.img"], timeout=10).returncode == 0
     assert broker.run(["swapon", "/dev/nvme0n1p3"], timeout=10).returncode == 0
     assert broker.run(["swapon", "/swap.img"], timeout=10).returncode == 0
     for bad in (["swapoff"], ["swapoff", "/dev/sda2"], ["swapon"], ["swapon", "-a", "extra"],
@@ -485,8 +497,8 @@ def test_swapoff_and_swapon_are_limited_to_all_or_absolute_paths(tmp_path):
 def _caller_snippet():
     """Die Zeilen des Root-Skripts, die den aufrufenden Benutzer bestimmen."""
     lines = root_broker._ROOT_BROKER_TEMPLATE.splitlines()
-    start = next(i for i, l in enumerate(lines) if l.startswith("caller="))
-    end = next(i for i, l in enumerate(lines) if l.startswith("case \"$caller\""))
+    start = next(i for i, line in enumerate(lines) if line.startswith("caller="))
+    end = next(i for i, line in enumerate(lines) if line.startswith("case \"$caller\""))
     return "\n".join(lines[start:end + 1]) + "\necho \"$caller\"\n"
 
 
@@ -557,8 +569,8 @@ def test_qcscli_command_string_is_rejoined_into_one_argument(tmp_path):
 
 def _vendor_path_snippet():
     lines = root_broker._ROOT_BROKER_TEMPLATE.splitlines()
-    start = next(i for i, l in enumerate(lines) if l.startswith("vendor_prefix_ok()"))
-    end = next(i for i, l in enumerate(lines) if i > start and l == "}")
+    start = next(i for i, line in enumerate(lines) if line.startswith("vendor_prefix_ok()"))
+    end = next(i for i, line in enumerate(lines) if i > start and line == "}")
     return "\n".join(lines[start:end + 1]) + "\nvendor_prefix_ok() { return 0; }\n"
 
 
@@ -638,3 +650,19 @@ def test_log_clear_commands_are_limited_to_the_fixed_forms(tmp_path):
         with pytest.raises(RuntimeError, match="nicht erlaubt"):
             broker.run(bad, timeout=10)
     broker.close()
+
+
+def test_broker_smart_sat_read_only(tmp_path):
+    _install(tmp_path, "smartctl", 'echo "$*"')
+    broker = _broker(tmp_path)
+    try:
+        args = ["smartctl", "-d", "sat", "-a", "-j", "/dev/sdz"]
+        assert broker.run(args, timeout=5).stdout.strip() == " ".join(args[1:])
+        for extra in [["-s", "on"], ["-a", "-j", "/dev/nvme0"], ["-a", "-j", "/dev/sdz", "-x"]]:
+            with pytest.raises(RuntimeError):
+                broker.submit(["smartctl", "-d", "sat", *extra])
+        for device in ["/dev/null", "/dev/sdzzzz", "/dev/shm/device"]:
+            with pytest.raises(RuntimeError):
+                broker.submit_fio_job(["@probe", "rw=read", "filename=" + device])
+    finally:
+        broker.close()

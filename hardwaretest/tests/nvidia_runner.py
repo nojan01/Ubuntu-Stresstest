@@ -10,7 +10,7 @@ import signal
 import subprocess
 import threading
 import time
-from typing import Callable, Optional, Sequence
+from typing import Callable, ClassVar, Optional, Sequence
 
 from hardwaretest.core import privilege
 from hardwaretest.core import dcgm_health
@@ -19,27 +19,6 @@ from hardwaretest.core.test_runner import BaseTestRunner, TestExecutionError, Te
 # Prozesse, die der DCGM-Hostengine für eine Diagnose startet. /proc/<pid>/comm ist
 # auf 15 Zeichen gekürzt: all_reduce_perf.bin (NCCL-Test) erscheint als all_reduce_perf.
 DCGM_DIAG_PROCESS_NAMES = ("nvvs", "all_reduce_perf")
-
-# Beendet nur die übergebenen PIDs und nur, solange ihr Name noch passt (keine
-# wiederverwendete PID). Exit 0: sanft beendet, 2: SIGKILL nötig, 3: läuft weiter.
-_CLEANUP_SCRIPT = r'''
-match() { c=$(cat "/proc/$1/comm" 2>/dev/null) || return 1
-  s=$(sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | cut -c1)
-  [ "$s" = Z ] && return 1
-  case "$c" in nvvs|all_reduce_perf) return 0;; esac; return 1; }
-for p in "$@"; do match "$p" && kill -INT "$p" 2>/dev/null; done
-i=0
-while [ $i -lt 10 ]; do
-  alive=; for p in "$@"; do match "$p" && alive=1; done
-  [ -z "$alive" ] && exit 0
-  sleep 1; i=$((i+1))
-done
-for p in "$@"; do match "$p" && kill -KILL "$p" 2>/dev/null; done
-sleep 2
-for p in "$@"; do match "$p" && exit 3; done
-exit 2
-'''
-
 
 def dcgmi_available() -> bool:
     return shutil.which("dcgmi") is not None
@@ -77,7 +56,7 @@ class DcgmDiagnosticRunner(BaseTestRunner):
     interrupt_wait_seconds = 30.0
     leftover_wait_seconds = 10.0
     # Laufende Diagnosen dieser App; aufgeräumt wird nur, wenn keine andere mehr läuft.
-    _active: "set[DcgmDiagnosticRunner]" = set()
+    _active: ClassVar[set[DcgmDiagnosticRunner]] = set()
     _active_lock = threading.Lock()
 
     def __init__(
@@ -111,7 +90,6 @@ class DcgmDiagnosticRunner(BaseTestRunner):
         self._cancel_check = cancel_check or (lambda: False)
         self._command_prefix: list[str] = []
         self._find_leftovers: Callable[[], list[int]] = dcgm_leftover_pids
-        self._run_privileged: Callable[..., subprocess.CompletedProcess] = subprocess.run
         self._sleep: Callable[[float], None] = time.sleep
         if use_pkexec and not privilege.is_root():
             if privilege.tool() is None:
@@ -182,8 +160,12 @@ class DcgmDiagnosticRunner(BaseTestRunner):
                     "dcgmi does not respond to SIGINT – terminating."))
         super()._terminate_process(grace_seconds)
 
+    def _cleanup_after_output(self) -> None:
+        with self._active_lock:
+            self._active.discard(self)
+
     def _cleanup_leftovers(self) -> list[str]:
-        """Beendet nach einem Abbruch verbliebene DCGM-Testprozesse; liefert Protokollzeilen.
+        """Meldet nach einem Abbruch sichtbare DCGM-Testprozesse; liefert Protokollzeilen.
 
         Läuft erst, wenn der eigene dcgmi-Prozess beendet ist, und nur, wenn keine
         andere DCGM-Diagnose dieser App mehr aktiv ist.
@@ -206,43 +188,11 @@ class DcgmDiagnosticRunner(BaseTestRunner):
             pids = self._find_leftovers()
         if not pids:
             return [text("Keine DCGM-Testprozesse mehr aktiv.", "No DCGM test processes left.")]
-        lines = [text("Noch aktive DCGM-Testprozesse (PID): ", "DCGM test processes still running (PID): ")
-                 + ", ".join(str(pid) for pid in pids)]
-        command = ["sh", "-c", _CLEANUP_SCRIPT, "hardwaretest-dcgm-cleanup", *(str(pid) for pid in pids)]
-        try:
-            result = self._run_privileged(privilege.wrap(command, "DCGM-Testprozesse beenden"),
-                                          capture_output=True, text=True, timeout=60)
-            code = result.returncode
-        except (OSError, subprocess.SubprocessError) as exc:
-            code = -1
-            lines.append(text("Beenden fehlgeschlagen: ", "Termination failed: ") + str(exc))
-        if code == 0:
-            lines.append(text("Prozesse nach SIGINT beendet.", "Processes stopped after SIGINT."))
-        elif code == 2:
-            lines.append(text("Prozesse mit SIGKILL beendet.", "Processes killed with SIGKILL."))
-        elif code == 3:
-            lines.append(text("Prozesse laufen trotz SIGKILL weiter (Treiber blockiert) – Neustart des Systems nötig.",
-                              "Processes survive SIGKILL (blocked in the driver) – system reboot required."))
-        elif code != -1:
-            lines.append(text(f"Beenden fehlgeschlagen (Exit {code}).", f"Termination failed (exit {code})."))
-        if shutil.which("systemctl"):
-            try:
-                restart = self._run_privileged(
-                    privilege.wrap(["systemctl", "restart", "nvidia-dcgm"], "DCGM neu starten"),
-                    capture_output=True, text=True, timeout=90)
-                lines.append(text("DCGM-Dienst neu gestartet." if restart.returncode == 0 else
-                                  f"DCGM-Neustart fehlgeschlagen (Exit {restart.returncode}).",
-                                  "DCGM service restarted." if restart.returncode == 0 else
-                                  f"DCGM restart failed (exit {restart.returncode})."))
-                if restart.returncode == 0:
-                    self._sleep(3.0)  # Hostengine braucht einen Moment bis zur Nachprüfung.
-            except (OSError, subprocess.SubprocessError) as exc:
-                lines.append(text("DCGM-Neustart fehlgeschlagen: ", "DCGM restart failed: ") + str(exc))
-        remaining = self._find_leftovers()
-        lines.append(text("Danach noch aktiv (PID): ", "Still running afterwards (PID): ")
-                     + ", ".join(str(pid) for pid in remaining) if remaining else
-                     text("Danach keine DCGM-Testprozesse mehr aktiv.", "No DCGM test processes left afterwards."))
-        return lines
+        # Process names do not prove ownership. Never signal unrelated jobs or
+        # restart the shared host engine on behalf of one client.
+        return [text("Nicht zugeordnete GPU-Prozesse bleiben aktiv (PID): ",
+                     "Unattributed GPU processes left running (PID): ")
+                + ", ".join(map(str, pids))]
 
     def stop(self, aborted: bool = False) -> None:
         super().stop(aborted=aborted)
@@ -546,10 +496,10 @@ def failed_checks(payload: object) -> list[str]:
                     target = _entity_label(result)
                     names.append(f"{name} ({target})" if target else name)
             summary = test.get("test_summary") if isinstance(test.get("test_summary"), dict) else None
-            if (summary and _status_key(summary.get("status")) == "fail") or (
-                    not results and _status_key(test.get("status")) == "fail"):
-                if not any(n == name or n.startswith(name + " (") for n in names):
-                    names.append(name)
+            failed = (summary and _status_key(summary.get("status")) == "fail") or (
+                    not results and _status_key(test.get("status")) == "fail")
+            if failed and not any(n == name or n.startswith(name + " (") for n in names):
+                names.append(name)
     return names
 
 

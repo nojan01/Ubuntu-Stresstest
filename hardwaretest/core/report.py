@@ -223,5 +223,13 @@ def render_html(report: Report) -> str:
 def write_report(report: Report, downloads: Optional[Path] = None) -> Path:
     """Rendert den Bericht und schreibt ihn in den Downloads-Ordner; liefert den Pfad."""
     path = report_path(report.test, downloads, report.finished or datetime.now())
-    path.write_text(render_html(report), encoding="utf-8")
-    return path
+    content = render_html(report)
+    for index in range(10_000):
+        candidate = path if not index else path.with_name(f"{path.stem}-{index}{path.suffix}")
+        try:
+            with candidate.open("x", encoding="utf-8") as output:
+                output.write(content)
+            return candidate
+        except FileExistsError:
+            continue
+    raise FileExistsError(path)

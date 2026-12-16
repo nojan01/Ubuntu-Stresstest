@@ -11,6 +11,7 @@ from html import escape
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import threading
@@ -35,11 +36,12 @@ from hardwaretest.core.test_runner import BaseTestRunner, TestParameters
 from hardwaretest.tests.network import NetworkRunner, invalid_measurements, threshold_failures
 from hardwaretest.tests.fio_runner import FioDiskFullReadRunner, FioNvmeFullReadRunner
 from hardwaretest.tests.memory_fill import MemoryFillRunner
+from hardwaretest.tests.memory_fill_guard import ram_fill_lock
 from hardwaretest.tests.opendcdiag import (
     OpenDcDiagRunner,
     default_opendcdiag_path,
     opendcdiag_available,
-    runs_as_root,
+    bundled_binary,
 )
 from hardwaretest.tests.nvidia_runner import DcgmDiagnosticRunner, DcgmStartCancelled, dcgmi_available
 from hardwaretest.tests.stress_ng import StressNgRunner
@@ -195,6 +197,7 @@ class TestPlanExecutor:
         self._root: Optional[RootBroker] = None
         # Swap-Geräte, die der RAM-Fülltest deaktiviert hat (werden am Ende reaktiviert).
         self._disabled_swaps: list[str] = []
+        self._swap_priorities: dict[str, int] = {}
 
     def cancel(self) -> None:
         self._cancel.set()
@@ -251,8 +254,7 @@ class TestPlanExecutor:
             if self._monitor is not None:
                 self._monitor.finish()
                 self._monitor = None
-            # Swap erst nach dem letzten Schritt wieder aktivieren – solange die
-            # Root-Sitzung noch offen ist.
+            # Zusätzliche Absicherung vor dem Schließen der Root-Sitzung.
             self._restore_swap()
             if self._root is not None:
                 self._root.close()
@@ -465,6 +467,7 @@ class TestPlanExecutor:
         total = sum(d.size_bytes for d in disks)
         runner = FioDiskFullReadRunner(
             TestParameters(0), [d.path for d in disks], total_bytes=total,
+            device_sizes={d.path: d.size_bytes for d in disks},
             use_pkexec=False, log_fn=lambda _line: None,
         )
         self._attach_root(runner)
@@ -509,24 +512,32 @@ class TestPlanExecutor:
         active: list[zfs.ZfsPool] = []
         failed = False
         for pool in pools:
+            if self._cancel.is_set() or self._safety_triggered():
+                break
             try:
                 status = zfs.read_status(pool)
                 readonly = zfs.run_zpool(["get", "-H", "-o", "value", "readonly", pool.name]).strip()
-            except (OSError, RuntimeError, ValueError) as exc:
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
                 details.append(f"{pool.name}: {exc}")
                 failed = True
                 continue
             if status.state not in {"ONLINE", "DEGRADED"}:
                 details.append(f"{pool.name}: {_text('Pool nicht verfügbar', lang)} ({status.state})")
                 failed = True
+            elif status.scan_result in {"running", "paused"}:
+                details.append(f"{pool.name}: Scrub {status.scan_result} – unverändert / unchanged")
             elif status.scan_result == "resilver":
                 details.append(f"{pool.name}: {_text('Resilver läuft – Scrub übersprungen.', lang)}")
             elif readonly != "off":
                 details.append(f"{pool.name}: {_text('schreibgeschützt – Scrub übersprungen.', lang)}")
             else:
-                if status.scan_result == "paused":
-                    self._nvme_run(["zpool", "scrub", "-s", pool.name], capture_output=True, text=True)
-                completed = self._nvme_run(["zpool", "scrub", pool.name], capture_output=True, text=True)
+                try:
+                    completed = self._nvme_run(["zpool", "scrub", pool.name],
+                                               capture_output=True, text=True, timeout=30)
+                except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+                    details.append(f"{pool.name}: Scrub-Start unbestätigt / start unconfirmed: {exc}")
+                    failed = True
+                    continue
                 if completed.returncode:
                     details.append(f"{pool.name}: zpool scrub: {(completed.stderr or completed.stdout).strip()}")
                     failed = True
@@ -534,39 +545,65 @@ class TestPlanExecutor:
                     active.append(pool)
                     details.append(f"{pool.name}: {_text('Scrub gestartet', lang)} ({pool.health}, "
                                    f"{pool.size / 1024**3:.1f} GiB, {_text('belegt', lang)} {pool.allocated / 1024**3:.1f} GiB)")
-        pending = list(active)
-        cancelled = False
-        while pending:
-            if self._cancel.is_set() or self._safety_triggered():
-                cancelled = True
-                for pool in pending:
-                    self._nvme_run(["zpool", "scrub", "-s", pool.name], capture_output=True, text=True)
+        pending = {pool.guid: pool for pool in active}
+        retries: dict[str, int] = {}
+        cancelled = self._cancel.is_set() or self._safety_triggered()
+        stop_failed = False
+        try:
+            while pending:
+                if self._cancel.is_set() or self._safety_triggered():
+                    cancelled = True
+                    break
+                progress = [100.0] * (len(active) - len(pending))
+                for guid, pool in list(pending.items()):
+                    try:
+                        status = zfs.read_status(pool)
+                    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+                        retries[guid] = retries.get(guid, 0) + 1
+                        details.append(f"{pool.name}: {exc}")
+                        if retries[guid] >= 3:
+                            failed = True
+                            break
+                        progress.append(0)
+                        continue
+                    retries.pop(guid, None)
+                    if status.scan_result == "running":
+                        progress.append(status.progress or 0.0)
+                        continue
+                    if status.scan_result in {"unknown", "paused", "none"}:
+                        details.append(f"{pool.name}: {status.scan}")
+                        failed = True
+                        break
+                    del pending[guid]
+                    progress.append(100.0)
+                    details.append(f"{pool.name}: {status.scan}")
+                    if status.has_errors or status.scan_result != "passed":
+                        failed = True
+                        details.append(f"{pool.name}: {_text('ZFS meldet Fehler', lang)}")
+                        details.extend(status.raw.splitlines())
+                else:
+                    self._step_progress(min(99, int(sum(progress) / len(active))))
+                    if pending:
+                        self._cancel.wait(self._zfs_poll_seconds)
+                    continue
                 break
-            progress: list[float] = []
-            for pool in list(pending):
+        finally:
+            for pool in pending.values():
                 try:
-                    status = zfs.read_status(pool)
-                except (OSError, RuntimeError, ValueError) as exc:
-                    details.append(f"{pool.name}: {exc}")
+                    if not any(p.guid == pool.guid and p.name == pool.name for p in zfs.list_pools()):
+                        raise RuntimeError("Pool identity changed")
+                    stop = self._nvme_run(["zpool", "scrub", "-s", pool.name],
+                                          capture_output=True, text=True, timeout=30)
+                    if stop.returncode:
+                        raise RuntimeError(stop.stderr or str(stop.returncode))
+                    if zfs.read_status(pool).scan_result not in {"cancelled", "none", "passed", "failed"}:
+                        raise RuntimeError("Scrub still active")
+                except Exception as exc:
                     failed = True
-                    pending.remove(pool)
-                    continue
-                if status.scan_result == "running":
-                    progress.append(status.progress or 0.0)
-                    continue
-                pending.remove(pool)
-                progress.append(100.0)
-                details.append(f"{pool.name}: {status.scan}")
-                if status.has_errors or status.scan_result != "passed":
-                    failed = True
-                    details.append(f"{pool.name}: {_text('ZFS meldet Fehler', lang)} ({status.scan_result}, {status.state})")
-                    details.extend("    " + line for line in status.raw.splitlines() if line.strip())
-            if active:
-                self._step_progress(min(99, int(sum(progress) / len(active))))
-            if pending:
-                self._cancel.wait(self._zfs_poll_seconds)
+                    stop_failed = True
+                    details.append(f"{pool.name}: Scrub-Stopp unbestätigt / stop unconfirmed: {exc}")
         if cancelled:
-            return self._timed_result("zfs_scrub", STATUS_CANCELLED if self._cancel.is_set() else STATUS_FAILED,
+            return self._timed_result("zfs_scrub", STATUS_CANCELLED if self._cancel.is_set() and not stop_failed else STATUS_FAILED,
                                       started, started_at, _text("Scrub abgebrochen.", lang), details)
         summary = f"{len(active)}/{len(pools)} {_text('Pools geprüft', lang)}"
         if failed:
@@ -601,7 +638,8 @@ class TestPlanExecutor:
         if not opendcdiag_available():
             return self._skipped("opendcdiag", "OpenDCDiag ist nicht installiert.")
         runner = OpenDcDiagRunner(TestParameters(self.config.opendcdiag_seconds), log_fn=self._log)
-        self._attach_root(runner)
+        if bundled_binary(runner.binary_path):
+            self._attach_root(runner)
         result = self._run_process_step("opendcdiag", runner)
         summary = runner.summary_text(self.config.language)
         if summary:
@@ -629,10 +667,24 @@ class TestPlanExecutor:
             log_fn=self._log,
         )
         return self._run_process_step(
-            "ram", runner, summary_extra=f"RAM: {memory // (1024 * 1024)} MiB"
+            "ram", runner, summary_extra=f"RAM ({_text('Soll', self.config.language)}): {memory // (1024 * 1024)} MiB"
         )
 
     def _run_ram_fill(self) -> TestPlanStepResult:
+        with ram_fill_lock() as gate:
+            try:
+                result = self._run_reserved_fill(gate)
+            except Exception as exc:
+                result = self._instant_result("ram_fill", STATUS_FAILED, str(exc))
+            finally:
+                errors = self._restore_swap()
+            if errors:
+                result.status = STATUS_FAILED
+                result.summary += " | Swap restore failed"
+                result.details.extend(errors)
+            return result
+
+    def _run_reserved_fill(self, gate: int) -> TestPlanStepResult:
         info = read_system_info()
         details: list[str] = []
         if info.swap_enabled and not self._disabled_swaps:
@@ -644,7 +696,11 @@ class TestPlanExecutor:
             if run is None:
                 return self._instant_result("ram_fill", STATUS_SKIPPED,
                     "Swap ist aktiv und es gibt keine Root-Sitzung – RAM-Fülltest übersprungen.")
-            devices = _active_swaps()
+            self._swap_priorities = _swap_state()
+            devices = list(self._swap_priorities)
+            if not devices or any(not re.fullmatch(r"/[a-zA-Z0-9._/-]+", d) or ".." in d for d in devices):
+                raise RuntimeError("Swap-Konfiguration nicht sicher wiederherstellbar")
+            self._disabled_swaps = devices
             self._log(_text("Swap wird für den RAM-Fülltest deaktiviert …", self.config.language))
             try:
                 proc = run(["swapoff", "-a"], capture_output=True, text=True, timeout=600)
@@ -653,17 +709,17 @@ class TestPlanExecutor:
             if proc.returncode != 0:
                 return self._instant_result("ram_fill", STATUS_FAILED, "swapoff fehlgeschlagen.",
                                             [(proc.stderr or proc.stdout or "").strip()])
-            self._disabled_swaps = devices or ["-a"]
             details.append("$ swapoff -a  (" + ", ".join(devices) + ")")
             info = read_system_info()
         if info.swap_enabled:
-            details.append(_text("WARNUNG: Swap ist weiterhin aktiv.", self.config.language))
+            raise RuntimeError("Swap ist weiterhin aktiv.")
         runner = MemoryFillRunner(
             TestParameters(self.config.ram_fill_seconds),
             memory_mb=0,
             reserve_mb=max(0, self.config.ram_fill_reserve_mb),
             log_fn=self._log,
         )
+        runner.reserved_gate = gate
         result = self._run_process_step(
             "ram_fill", runner,
             summary_extra=f"RAM: {info.available_memory_bytes // (1024 * 1024)} MiB"
@@ -672,23 +728,39 @@ class TestPlanExecutor:
         result.details = _bounded_details(details + result.details, language=self.config.language)
         return result
 
-    def _restore_swap(self) -> None:
+    def _restore_swap(self) -> list[str]:
         if not self._disabled_swaps:
-            return
-        run = self._privileged_run()
+            return []
         devices, self._disabled_swaps = self._disabled_swaps, []
+        errors = []
+        run = self._privileged_run()
         if run is None:
-            self._log(_text("Swap konnte nicht reaktiviert werden (keine Root-Sitzung).", self.config.language))
-            return
-        self._log(_text("Swap wird wieder aktiviert …", self.config.language))
+            return ["Swap: keine Root-Sitzung"]
+        try:
+            active = _swap_state()
+        except (OSError, ValueError, IndexError, StopIteration):
+            active = {}
         for device in devices:
-            command = ["swapon", "-a"] if device == "-a" else ["swapon", device]
+            if device in active:
+                continue
+            priority = self._swap_priorities.get(device, -1)
+            command = ["swapon", *(["-p", str(priority)] if priority >= 0 else []), device]
             try:
                 proc = run(command, capture_output=True, text=True, timeout=120)
-                if proc.returncode != 0:
-                    self._log(f"swapon {device}: {(proc.stderr or proc.stdout or '').strip()}")
+                if proc.returncode:
+                    errors.append(f"swapon {device}: {(proc.stderr or proc.stdout or '').strip()}")
             except Exception as exc:
-                self._log(f"swapon {device}: {exc}")
+                errors.append(f"swapon {device}: {exc}")
+        try:
+            final = _swap_state()
+            for device, priority in self._swap_priorities.items():
+                if device not in final or (priority >= 0 and final[device] != priority):
+                    errors.append(f"Swap nicht wiederhergestellt: {device}")
+        except (OSError, ValueError, IndexError, StopIteration) as exc:
+            errors.append(f"Swap-Status unbekannt: {exc}")
+        for message in errors:
+            self._log(message)
+        return errors
 
     def _run_nvme(self) -> TestPlanStepResult:
         started = time.monotonic()
@@ -779,6 +851,7 @@ class TestPlanExecutor:
         self._validated_nvme_devices(list_nvme_devices())
         runner = FioNvmeFullReadRunner(
             TestParameters(0), [d.namespace_path for d in devices], total_bytes=sum(d.size_bytes for d in devices),
+            device_sizes={d.namespace_path: d.size_bytes for d in devices},
             use_pkexec=False, log_fn=lambda _line: None,
         )
         self._attach_root(runner)
@@ -1074,7 +1147,7 @@ class TestPlanExecutor:
                 or ("ram_fill" in keys and read_system_info().swap_enabled) or ("dcgm" in keys and dcgmi_available())
                 or ("zfs_scrub" in keys and shutil.which("zpool") is not None)
                 or ("opendcdiag" in keys and opendcdiag_available()
-                    and not runs_as_root(default_opendcdiag_path()))
+                    and bundled_binary(default_opendcdiag_path()))
                 or (self.config.monitoring_enabled and ipmi.ipmi_available())
                 or proliant_check.relevant())
 
@@ -1132,8 +1205,10 @@ class TestPlanExecutor:
             failed, summary, details = proliant_check.evaluate(before, after, self.config.language)
         except Exception as exc:
             return self._timed_result("proliant", STATUS_FAILED, started, started_at, str(exc), [repr(exc)])
-        return self._timed_result("proliant", STATUS_FAILED if failed else STATUS_PASSED, started, started_at,
-                                  summary, details)
+        available = (after is not None and (after.iml is not None or bool(after.sensors)
+                     or (after.raid is not None and bool(after.raid.controllers))))
+        status = STATUS_FAILED if failed else STATUS_PASSED if available else STATUS_SKIPPED
+        return self._timed_result("proliant", status, started, started_at, summary, details)
 
     def _nvme_run(self, command, **kwargs):
         """SMART-Abfragen über die zu Beginn autorisierte Root-Sitzung."""
@@ -1182,18 +1257,10 @@ class TestPlanExecutor:
         )
 
 
-def _active_swaps() -> list[str]:
-    devices: list[str] = []
-    try:
-        with open("/proc/swaps", encoding="utf-8") as stream:
-            next(stream, None)
-            for line in stream:
-                parts = line.split()
-                if parts:
-                    devices.append(parts[0])
-    except OSError:
-        pass
-    return devices
+def _swap_state() -> dict[str, int]:
+    with open("/proc/swaps", encoding="utf-8") as stream:
+        next(stream)
+        return {parts[0]: int(parts[4]) for parts in map(str.split, stream)}
 
 
 def write_test_plan_reports(
@@ -1297,7 +1364,7 @@ def _overall_status(results: list[TestPlanStepResult], cancelled: bool) -> str:
         return STATUS_CANCELLED
     if any(item.status == STATUS_FAILED for item in results):
         return STATUS_FAILED
-    if any(item.status == STATUS_PASSED for item in results):
+    if any(item.status == STATUS_PASSED and item.key not in {"monitoring", "proliant"} for item in results):
         return STATUS_PASSED
     return STATUS_SKIPPED
 
@@ -1441,6 +1508,7 @@ def _text(source: str, language: str) -> str:
         "schreibgeschützt – Scrub übersprungen.": "read-only – scrub skipped.",
         "Scrub gestartet": "Scrub started",
         "belegt": "used",
+        "Soll": "target",
         "ZFS meldet Fehler": "ZFS reports errors",
         "Scrub abgebrochen.": "Scrub cancelled.",
         "Pools geprüft": "pools scrubbed",

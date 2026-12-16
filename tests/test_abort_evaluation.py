@@ -70,7 +70,7 @@ class _FakeGpuStress(_Runner, GpuStressRunner):
 
 class _FakeDcgm(_Runner):
     output_lines = ("dcgmi output",)
-    post_check_lines = ["Die Verbindungsprüfung bestätigt den Abbruch nicht."]
+    post_check_lines = ("Die Verbindungsprüfung bestätigt den Abbruch nicht.",)
 
     def __init__(self, result, counts):
         super().__init__(result)

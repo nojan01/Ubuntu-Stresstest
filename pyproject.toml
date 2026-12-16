@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "hardwaretest-gui"
-version = "0.3.25"
+version = "0.3.26"
 description = "GUI launcher for RAM/CPU/Disk stress tests on Ubuntu"
 authors = ["Norbert Jander <n.jander@posteo.de>"]
 readme = "README.md"
@@ -24,6 +24,8 @@ build-backend = "poetry.core.masonry.api"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["worker_process: run a fork-based worker test in its own Python interpreter"]
+filterwarnings = ["error:This process .*use of fork:DeprecationWarning"]
 # Verhindert, dass pytest die Domaenenklassen TestRunner/TestParameters/
 # TestExecutionError als Test-Klassen einsammelt.
 python_classes = "Test_*"

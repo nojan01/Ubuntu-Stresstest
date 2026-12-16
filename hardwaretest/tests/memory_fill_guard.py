@@ -16,7 +16,7 @@ class RamFillBusy(RuntimeError):
 
 def _open_gate() -> int:
     path = lock_path()
-    flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_CLOEXEC', 0)
+    flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_CLOEXEC', 0)
     try:
         fd = os.open(path, flags | os.O_CREAT | os.O_EXCL, 0o644)
         os.fchmod(fd, 0o644)  # Only a newly-created empty file; never chmod an existing path.
@@ -28,21 +28,33 @@ def _open_gate() -> int:
     return fd
 
 
-@contextmanager
-def ram_fill_lock():
-    fd = _open_gate()
+def acquire_gate(*, exclusive: bool, inherited: int | None = None) -> int:
+    fd = _open_gate() if inherited is None else os.dup(inherited)
     try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise RamFillBusy('RAM-Fuelltest laeuft bereits; Start gesperrt.') from exc
-        yield
+        if inherited is not None and not os.path.samestat(os.fstat(fd), lock_path().stat()):
+            raise RamFillBusy("Ungültige RAM-Sperre.")
+        mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+        fcntl.flock(fd, mode | fcntl.LOCK_NB)
+        return fd
+    except BlockingIOError as exc:
+        os.close(fd)
+        raise RamFillBusy("RAM-Fülltest erfordert exklusiven Zugriff. Bitte andere Tests beenden.") from exc
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+@contextmanager
+def ram_fill_lock(inherited=None):
+    fd = acquire_gate(exclusive=True, inherited=inherited)
+    try:
+        yield fd
     finally:
-        os.close(fd)  # OS releases the lock even after a crash; no stale PID flag.
+        os.close(fd)
 
 
 def ram_fill_active() -> bool:
-    flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_CLOEXEC', 0)
+    flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_CLOEXEC', 0)
     try:
         fd = os.open(lock_path(), flags)
     except FileNotFoundError:

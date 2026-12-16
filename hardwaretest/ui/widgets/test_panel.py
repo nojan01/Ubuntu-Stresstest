@@ -342,7 +342,7 @@ class TestPanel(QWidget):
             (language_manager.tr("Dauer (geplant)"), f"{duration_seconds} s"),
             (language_manager.tr("CPU-Worker"), str(usable_cores)),
             (language_manager.tr("CPU-Maske"), cpu_mask or "–"),
-            (language_manager.tr("Arbeitsspeicher"), f"{self.memory_mb.value()} MB"),
+            (language_manager.tr("Arbeitsspeicher (Soll)"), f"{self.memory_mb.value()} MiB"),
             (language_manager.tr("Swap"), language_manager.tr("aktiv" if self._system_info.swap_enabled else "deaktiviert")),
         ]
         self.timer.start()
@@ -355,18 +355,27 @@ class TestPanel(QWidget):
         self.result_label.setStyleSheet("")
         self._append_log("Test gestartet...")
 
-    def stop_test(self) -> None:
+    def stop_test(self, *, safety: bool = False) -> None:
         if not self.runner:
             return
-        self.runner.stop()
+        if not self.runner.is_running():
+            return
+        reason = "Sicherheitsstopp" if safety else "Manuell gestoppt"
+        self.runner.abort_reason = reason
+        self.runner.stop(aborted=True)
         self.timer.stop()
         self.temp_widget.stop_monitoring()
         self.start_btn.setEnabled(True)
         self.stop_btn.setEnabled(False)
         self.progress_bar.setValue(0)
-        self.progress.setText(language_manager.tr("Manuell gestoppt"))
-        self._show_result()
-        self._append_log("Test manuell gestoppt.")
+        self.progress.setText(language_manager.tr(reason))
+        result = self.runner.get_result()
+        if result and result.passed:
+            self.result_label.setText(language_manager.tr(reason))
+            self.result_label.setStyleSheet("color: #ffb52e; font-weight: bold;")
+        else:
+            self._show_result()
+        self._append_log(language_manager.tr(reason))
         self._write_report(cancelled=True)
 
     def _append_log(self, text: str) -> None:

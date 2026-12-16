@@ -51,6 +51,7 @@ mkdir -p "$DIST_ROOT" "$BUILD_ROOT/work" "$BUILD_ROOT/spec"
     --add-data "$REPO_DIR/hardwaretest/tests/memory_fill_script.py:hardwaretest/tests" \
     --add-data "$REPO_DIR/hardwaretest/tests/gpu_stress_script.py:hardwaretest/tests" \
     --add-data "$REPO_DIR/hardwaretest/tests/vulkan_stress_script.py:hardwaretest/tests" \
+    --add-data "$REPO_DIR/hardwaretest/tests/worker_process.py:hardwaretest/tests" \
     --add-data "$REPO_DIR/hardwaretest/tests/vulkan_spirv.py:hardwaretest/tests" \
     "$REPO_DIR/scripts/portable_entry.py"
 
@@ -65,7 +66,7 @@ fi
 chmod 0755 "$BUNDLE_DIR"/_internal/vendor/opendcdiag/opendcdiag*
 find "$BUNDLE_DIR/_internal/scripts" -type f -name '*.sh' -exec chmod 0755 {} +
 
-VERSION="$($BUNDLE_DIR/hardwaretest --version)"
-$BUNDLE_DIR/hardwaretest --self-check
+VERSION="$("$BUNDLE_DIR/hardwaretest" --version)"
+"$BUNDLE_DIR/hardwaretest" --self-check
 echo "Portable Anwendung erstellt: $BUNDLE_DIR"
 echo "$VERSION"

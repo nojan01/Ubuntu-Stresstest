@@ -415,11 +415,11 @@ _EN: dict[str, str] = {
     "RAM-Verifikation (stress-ng)": "RAM verification (stress-ng)",
     "RAM-Fülltest (gesamter freier Speicher)": "RAM fill test (all free memory)",
     "RAM-Fülltest: Reserve für das System": "RAM fill test: reserve for the system",
-    "Zyklischer Fülltest wie im Tab „RAM-Fuelltest“: belegt den gesamten freien Speicher abzüglich Reserve. Aktiver Swap wird vor dem Schritt deaktiviert (Root) und nach dem Gesamttest wieder aktiviert.":
-        "Cyclic fill test as in the “RAM fill test” tab: occupies all free memory minus the reserve. Active swap is disabled before the step (root) and re-enabled after the full test.",
+    "Zyklischer Fülltest wie im Tab „RAM-Fuelltest“: belegt den gesamten freien Speicher abzüglich Reserve. Aktiver Swap wird vor dem Schritt deaktiviert (Root) und nach dem RAM-Fülltest wieder aktiviert.":
+        "Cyclic fill test as in the “RAM fill test” tab: occupies all free memory minus the reserve. Active swap is disabled before the step (root) and re-enabled after the RAM fill test.",
     "Swap wird deaktiviert": "Swap will be disabled",
-    "Für den RAM-Fülltest wird der Swap vor dem Schritt deaktiviert (swapoff, Root) und nach dem Gesamttest wieder aktiviert. Fortfahren?":
-        "For the RAM fill test, swap is disabled before the step (swapoff, root) and re-enabled after the full test. Continue?",
+    "Für den RAM-Fülltest wird der Swap vor dem Schritt deaktiviert (swapoff, Root) und nach dem RAM-Fülltest wieder aktiviert. Fortfahren?":
+        "For the RAM fill test, swap is disabled before the step (swapoff, root) and re-enabled after the RAM fill test. Continue?",
     "RAM-Anteil des verfügbaren Speichers": "Share of available memory",
     "CPU und Arbeitsspeicher": "CPU and memory",
     "NVMe-Inventar und SMART-Gesundheit": "NVMe inventory and SMART health",
@@ -612,7 +612,12 @@ _EN: dict[str, str] = {
     "Kein Systemmonitor konnte gestartet werden. Bitte Installation pruefen.": "Could not start a system monitor. Please check the installation.",
     "CPU-Kerne": "CPU cores",
     "Datenträger scannen": "Scan drives",
-    "fio erstellt/löscht ausschließlich die angegebene Datei. Bestehende Daten werden nicht verändert.": "fio only creates and deletes the specified file. Existing data is not changed.",
+    "Arbeitsspeicher (Soll)": "Memory target",
+    "Zielordner": "Target folder",
+    "Zielordner für fio": "Target folder for fio",
+    "Bitte einen vorhandenen Zielordner wählen.": "Choose an existing folder.",
+    "fio nutzt einen privaten Unterordner. Schreibtests beenden nach der Mindestdauer noch den laufenden Prüfzyklus.":
+        "fio uses a private subfolder. Write tests finish the current verification cycle after the minimum duration.",
     "Dateigröße": "File size",
     "Dateibasierter Test (nicht-destruktiv)": "File-based test (non-destructive)",
     "DESTRUKTIVEN Test starten": "Start DESTRUCTIVE test",
@@ -645,6 +650,8 @@ _EN: dict[str, str] = {
     "Kernel-Logs": "Kernel logs",
     "Keine Sensoren gefunden": "No sensors found",
     "MCE-Logs": "MCE logs",
+    "Sicherheitsstopp": "Safety stop",
+    "Sicherheitsstopp nach {seconds:.0f} s.": "Safety stop after {seconds:.0f} s.",
     "Manuell gestoppt": "Stopped manually",
     "Maximale CPU-Hitze, wenig RAM": "Maximum CPU heat, little RAM",
     "Minuten pro FFT": "Minutes per FFT",
@@ -672,8 +679,6 @@ _EN: dict[str, str] = {
         "OpenDCDiag checks every CPU core for silent data errors using calculations with known results. "
         "Selected: generic build (CPU without AVX2).",
     "OpenDCDiag-Binary nicht gefunden.": "OpenDCDiag binary not found.",
-    "Läuft per sudo als root (ohne Passwort, siehe /etc/sudoers.d/hardwaretest-opendcdiag).":
-        "Runs as root via sudo (no password, see /etc/sudoers.d/hardwaretest-opendcdiag).",
     "OpenDCDiag – stille Datenfehler je Kern": "OpenDCDiag – silent data errors per core",
     "OpenDCDiag ist nicht installiert; der Schritt wird nicht angeboten.":
         "OpenDCDiag is not installed; this step is not offered.",
@@ -772,11 +777,8 @@ _EN: dict[str, str] = {
     "Disk (Datei) – fio-Dateitest": "Disk (file) – fio file test",
     "Disk (Geräte) – vollständiger Lesetest": "Disk (devices) – full read test",
     "Disk (Destruktiv) – Schreib-/Lesetest": "Disk (destructive) – write/read test",
-    "Testdatei": "Test file",
     "Lastprofil": "Workload",
-    "Dateigröße": "File size",
     "I/O-Tiefe": "I/O depth",
-    "Jobs": "Jobs",
     "Datenträger": "Drives",
     "Durchgänge": "Passes",
     "Test": "Test",

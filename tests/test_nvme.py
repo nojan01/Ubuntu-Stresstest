@@ -95,14 +95,14 @@ def test_nvme_read_benchmark_is_strictly_read_only_and_parses_metrics():
     assert "rw=randread" in runner._job_lines()
     assert "filename=/dev/nvme0n1" in runner._job_lines()
     runner.output_lines = [
-        '{"jobs": [{"read": {"bw_bytes": 1048576000, "iops": 250000, "lat_ns": {"mean": 400000}}}]}'
+        '{"jobs": [{"jobname":"nvme_read_benchmark_1_nvme0n1","error":0,"read": {"total_ios":20,"bw_bytes": 1048576000, "iops": 250000, "lat_ns": {"mean": 400000}}}]}'
     ]
     assert runner.summary() == {"throughput_mib_s": 1000.0, "iops": 250000.0, "latency_ms": 0.4}
 
 
 def test_nvme_full_read_has_no_write_or_verification_options():
     runner = FioNvmeFullReadRunner(
-        TestParameters(duration_seconds=0), "/dev/nvme0n1", ioengine="libaio"
+        TestParameters(duration_seconds=0), "/dev/nvme0n1", ioengine="libaio", total_bytes=1048576
     )
     lines = runner._job_lines()
     assert "rw=read" in lines
@@ -111,8 +111,8 @@ def test_nvme_full_read_has_no_write_or_verification_options():
     assert not any(line.startswith("do_verify=") for line in lines)
     command = runner.build_command()
     try:
-        assert "--eta=always" in command
-        assert "--eta-interval=1000" in command
+        assert "--eta=never" in command
+        assert "--output-format=json" in command
         assert "--status-interval=1" in command
     finally:
         runner._cleanup_job_file()
@@ -148,7 +148,7 @@ def test_nvme_multi_drive_jobs_run_all_selected_namespaces():
         TestParameters(duration_seconds=30), devices, ioengine="libaio"
     )
     full_read = FioNvmeFullReadRunner(
-        TestParameters(duration_seconds=0), devices, ioengine="libaio"
+        TestParameters(duration_seconds=0), devices, ioengine="libaio", device_sizes=dict.fromkeys(devices, 1048576)
     )
     for runner in (benchmark, full_read):
         lines = runner._job_lines()

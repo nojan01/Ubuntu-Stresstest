@@ -2,7 +2,6 @@ import io
 import json
 import ssl
 import subprocess
-import time
 from datetime import datetime
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -36,7 +35,8 @@ class Transport:
             raise self.error
         if method == 'POST' and path.endswith('/Sessions'):
             return Response(headers={'X-Auth-Token':'session-secret', 'Location':self.location})
-        if method == 'DELETE' or method == 'POST': return Response()
+        if method == 'DELETE' or method == 'POST':
+            return Response()
         data = {
             '/redfish/v1/': {'Systems': {'@odata.id':'/redfish/v1/Systems'},'Managers': {'@odata.id':'/redfish/v1/Managers'}},
             '/redfish/v1/Systems': {'Members':[{'@odata.id':'/redfish/v1/Systems/42'}]},
@@ -82,21 +82,24 @@ def test_login_discovery_paginated_read_and_logout(session):
 
 @pytest.mark.parametrize('address', ['http://ilo','https://u:p@ilo','https://ilo/a','https://ilo?x=1','https://ilo#x','https://ilo:invalid','https://bad host'])
 def test_bad_addresses_rejected(address):
-    with pytest.raises(IloError): IloSession(address)
+    with pytest.raises(IloError):
+        IloSession(address)
 
 
 @pytest.mark.parametrize('path', ['https://other/redfish/v1/Systems','http://ilo.example/redfish/v1/Systems','https://u:p@ilo.example/redfish/v1/Systems','/elsewhere','https://ilo.example:444/redfish/v1/Systems','//other/redfish/v1/Systems'])
 def test_no_credentials_to_foreign_origin(session, path):
     s, transport = session
     s._token = 'secret'
-    with pytest.raises(IloError): s._request('GET', path)
+    with pytest.raises(IloError):
+        s._request('GET', path)
     assert not transport.calls
 
 
 def test_session_location_must_be_session_resource(session):
     s, transport = session
     transport.location = '/redfish/v1/Systems/42/Logs/IML/Clear'
-    with pytest.raises(IloError): s.login('reader','password-secret')
+    with pytest.raises(IloError):
+        s.login('reader','password-secret')
     assert not s.connected and len(transport.calls) == 1
 
 
@@ -104,7 +107,8 @@ def test_expired_session_requires_login_and_no_password_in_error(session):
     s, transport = session
     s.login('reader','password-secret')
     transport.error = HTTPError('https://ilo.example',401,'password-secret',{},io.BytesIO(b'password-secret'))
-    with pytest.raises(IloError) as exc: s.read_log('IML')
+    with pytest.raises(IloError) as exc:
+        s.read_log('IML')
     assert '401' in str(exc.value) and 'password-secret' not in str(exc.value)
     assert not s.connected
 
@@ -120,7 +124,8 @@ def test_logout_failure_discards_local_token(session):
 def test_tls_error_is_actionable_and_does_not_leak_body(session):
     s, transport = session
     transport.error = URLError(ssl.SSLCertVerificationError('password-secret'))
-    with pytest.raises(IloError) as exc: s.login('reader','password-secret')
+    with pytest.raises(IloError) as exc:
+        s.login('reader','password-secret')
     assert 'Zertifikat' in str(exc.value) and 'password-secret' not in str(exc.value)
 
 
@@ -133,7 +138,8 @@ def test_pagination_cannot_loop_or_escape_origin(session):
     s.login('reader','password-secret')
     for link in ['/redfish/v1/Systems/42/Logs/IML/Entries','https://evil/redfish/v1/Entries']:
         transport.next_link = link
-        with pytest.raises(IloError): s.read_log('IML')
+        with pytest.raises(IloError):
+            s.read_log('IML')
         assert all('evil' not in r.full_url for r in transport.calls)
 
 
@@ -205,10 +211,14 @@ def test_https_session_lifecycle_with_self_signed_server(tmp_path):
               '/redfish/v1/Systems/42/LogServices/IML':{'Id':'IML','Entries':{'@odata.id':'/redfish/v1/Systems/42/LogServices/IML/Entries'}},
               '/redfish/v1/Systems/42/LogServices/IML/Entries':{'Members':[{'Id':'9','Severity':'Critical','Message':'ECC error'}]},
             }
-            self.send_response(200); self.end_headers(); self.wfile.write(json.dumps(data[self.path]).encode())
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(data[self.path]).encode())
         def do_DELETE(self):
             assert self.headers.get('X-Auth-Token') == 'private-token'
-            calls.append(('DELETE',self.path)); self.send_response(204); self.end_headers()
+            calls.append(('DELETE',self.path))
+            self.send_response(204)
+            self.end_headers()
     server=HTTPServer(('127.0.0.1',0),Handler)
     ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(cert,key)
@@ -227,4 +237,6 @@ def test_https_session_lifecycle_with_self_signed_server(tmp_path):
         assert calls[-1] == ('DELETE','/redfish/v1/SessionService/Sessions/1')
         assert not session.connected
     finally:
-        server.shutdown();server.server_close();worker.join(timeout=5)
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)

@@ -23,7 +23,7 @@ def test_memory_fill_runner_has_long_terminate_grace():
     assert MemoryFillRunner.terminate_grace_seconds >= 120
 
 
-@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+@pytest.mark.worker_process
 def test_verify_parallel_finds_error():
     chunks = [(mmap.mmap(-1, 1 << 20), 1 << 20) for _ in range(6)]
     builder = mfs._const_byte_builder(0x55)
@@ -35,7 +35,7 @@ def test_verify_parallel_finds_error():
     mfs._free_chunks(chunks)
 
 
-@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+@pytest.mark.worker_process
 def test_parallel_fill_is_visible_in_parent_and_rotates():
     chunks = mfs._allocate_chunks(8, 1)
     builder = mfs._const_byte_builder(0x3C)

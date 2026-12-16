@@ -1,6 +1,37 @@
+import os
+import subprocess
+import sys
+
 import pytest
 
 from hardwaretest.core import test_plan
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_pyfunc_call(pyfuncitem):
+    """Keep actual fork tests separate from persistent Qt and driver threads."""
+    if pyfuncitem.get_closest_marker("worker_process") is None:
+        return None
+
+    node = pyfuncitem.nodeid
+    if "HARDWARETEST_TEST_NODE" in os.environ:
+        assert os.environ["HARDWARETEST_TEST_NODE"] == node
+        from hardwaretest.tests.worker_process import can_fork_workers
+
+        assert can_fork_workers(), "Worker test did not start in a single-threaded process"
+        return None
+
+    env = dict(os.environ, HARDWARETEST_TEST_NODE=node, PYTEST_DISABLE_PLUGIN_AUTOLOAD="1")
+    env.pop("PYTEST_ADDOPTS", None)
+    completed = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+         "-W", "error::DeprecationWarning", node],
+        cwd=pyfuncitem.config.rootpath, env=env, timeout=60,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )
+    if completed.returncode:
+        pytest.fail(completed.stdout, pytrace=False)
+    return True
 
 
 @pytest.fixture(scope="session", autouse=True)

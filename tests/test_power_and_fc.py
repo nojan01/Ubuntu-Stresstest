@@ -96,7 +96,7 @@ def test_power_supply_placeholders_are_ignored():
     assert all(psu.placeholder and psu.severity == "info" and psu.manufacturer == "" for psu in supplies)
     assert inv.power_status_text("de", supplies[0]) == "Platzhalter (keine Daten)"
     assert inv.power_summary("de", supplies).startswith("3 Einträge ohne Daten")
-    mixed = supplies + [inv.PowerSupply(location="Bay 1", status="Present, OK")]
+    mixed = [*supplies, inv.PowerSupply(location="Bay 1", status="Present, OK")]
     assert inv.power_summary("en", mixed) == "1/1 present, 3 placeholders ignored"
 
 

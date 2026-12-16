@@ -88,9 +88,12 @@ def test_acs_service_result_parsing(monkeypatch):
     import subprocess
     monkeypatch.setattr(pcie.shutil, "which", lambda name: "/usr/bin/" + name)
     out = "0000:12:01.0 (0x1000): ACS-Steuerung 001d -> 0000\nPCIe-Ports mit abgeschaltetem ACS: 31\n"
-    run = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, out, "")
+    def run(cmd, **kw):
+        return subprocess.CompletedProcess(cmd, 0, out, "")
     assert pcie.acs_disabled_at_boot(run) == 31
-    kept = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "ACS unverändert (hpe-live.keep-acs)\n", "")
+    def kept(cmd, **kw):
+        return subprocess.CompletedProcess(cmd, 0, "ACS unverändert (hpe-live.keep-acs)\n", "")
     assert pcie.acs_disabled_at_boot(kept) == -1
-    none = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "-- No entries --\n", "")
+    def none(cmd, **kw):
+        return subprocess.CompletedProcess(cmd, 0, "-- No entries --\n", "")
     assert pcie.acs_disabled_at_boot(none) is None

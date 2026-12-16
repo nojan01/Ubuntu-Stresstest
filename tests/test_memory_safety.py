@@ -32,21 +32,22 @@ def test_low_memory_does_not_guess_or_allocate():
 
 def test_ram_gate_releases_after_exceptions():
     assert not gate.ram_fill_active()
-    with pytest.raises(ValueError):
-        with gate.ram_fill_lock():
-            assert gate.ram_fill_active()
-            with pytest.raises(gate.RamFillBusy):
-                with gate.ram_fill_lock():pass
-            raise ValueError('test')
+    with pytest.raises(ValueError), gate.ram_fill_lock():
+        assert gate.ram_fill_active()
+        with pytest.raises(gate.RamFillBusy), gate.ram_fill_lock():
+            pass
+        raise ValueError('test')
     assert not gate.ram_fill_active()
 
 
 def test_ram_gate_rejects_symlink(tmp_path,monkeypatch):
-    target=tmp_path/'untouched';target.write_text('keep')
-    path=tmp_path/'link';path.symlink_to(target)
+    target=tmp_path/'untouched'
+    target.write_text('keep')
+    path=tmp_path/'link'
+    path.symlink_to(target)
     monkeypatch.setattr(gate,'lock_path',lambda:path)
-    with pytest.raises(OSError):
-        with gate.ram_fill_lock():pass
+    with pytest.raises(OSError), gate.ram_fill_lock():
+        pass
     assert target.read_text()=='keep'
 
 
@@ -55,17 +56,21 @@ def test_parent_watch_detects_exit_without_pid_reuse():
     watch=mfs._ParentWatch(p.pid)
     try:
         assert watch.alive()
-        p.terminate();p.wait(timeout=5)
+        p.terminate()
+        p.wait(timeout=5)
         assert not watch.alive()
     finally:
-        if p.poll() is None:p.kill();p.wait()
+        if p.poll() is None:
+            p.kill()
+            p.wait()
         watch.close()
 
 
 def test_dead_gui_aborts_before_allocation(monkeypatch):
     monkeypatch.setattr(mfs,'_stop',False)
     monkeypatch.setattr(mfs,'_allocate_chunks',lambda *_:pytest.fail('must not allocate'))
-    p=subprocess.Popen([sys.executable,'-c','pass']);p.wait()
+    p=subprocess.Popen([sys.executable,'-c','pass'])
+    p.wait()
     assert mfs.run_cycles(10,parent_pid=p.pid)==2
     assert not gate.ram_fill_active()
 
@@ -82,9 +87,8 @@ def test_other_test_start_is_rejected_before_launch():
     class NeverLaunch(BaseTestRunner):
         def build_command(self):
             pytest.fail('must not build or execute another test')
-    with gate.ram_fill_lock():
-        with pytest.raises(TestExecutionError,match='RAM-Fülltest'):
-            NeverLaunch(TestParameters(1)).start()
+    with gate.ram_fill_lock(), pytest.raises(TestExecutionError,match='RAM-Fülltest'):
+        NeverLaunch(TestParameters(1)).start()
 
 
 def test_ui_keeps_ram_stop_and_logs_accessible():
@@ -123,11 +127,14 @@ raise SystemExit(mfs.run_cycles(30,memory_mb=8,chunk_mb=4,quick=True,pause_secon
             while 'Allokiere' not in log_path.read_text() and worker.poll() is None and time.monotonic()<end:
                 time.sleep(.02)
             assert 'Allokiere' in log_path.read_text()
-            fake_gui.terminate();fake_gui.wait(timeout=5)
+            fake_gui.terminate()
+            fake_gui.wait(timeout=5)
             assert worker.wait(timeout=10)==2
             text=log_path.read_text()
             assert 'GUI' in text and 'abgebrochen' in text
             assert not gate.ram_fill_active()
         finally:
             for child in (fake_gui,worker):
-                if child.poll() is None:child.kill();child.wait()
+                if child.poll() is None:
+                    child.kill()
+                    child.wait()

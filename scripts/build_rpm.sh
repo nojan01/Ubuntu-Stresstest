@@ -47,11 +47,9 @@ cp "$REPO_DIR/LICENSE" "$PKG_ROOT/usr/share/licenses/$PKG_NAME/LICENSE"
 cp "$REPO_DIR/assets/hardwaretest.svg" \
     "$PKG_ROOT/usr/share/icons/hicolor/scalable/apps/hardwaretest.svg"
 
-# Auf RHEL heißt die Administratorgruppe „wheel“ (Debian: „sudo“).
-ODCD_DIR="$INSTALL_DIR/_internal/vendor/opendcdiag"
-cat > "$PKG_ROOT/etc/sudoers.d/hardwaretest-opendcdiag" <<SUDOERS
-# Hardwaretest: OpenDCDiag ohne Passwortabfrage als root (MSR, In-Field Scan)
-%wheel ALL=(root) NOPASSWD: $ODCD_DIR/opendcdiag, $ODCD_DIR/opendcdiag-generic
+# Upgrade: alte pauschale NOPASSWD-Regel durch eine inaktive Datei ersetzen.
+cat > "$PKG_ROOT/etc/sudoers.d/hardwaretest-opendcdiag" <<'SUDOERS'
+# OpenDCDiag uses the authenticated test-plan broker.
 SUDOERS
 cat > "$PKG_ROOT/etc/sudoers.d/hardwaretest-dmidecode" <<'SUDOERS'
 # Hardwaretest: System, CPU, Speichermodule und Netzteile ohne Passwortabfrage lesen
@@ -133,7 +131,7 @@ fi
 
 %files
 %license /usr/share/licenses/$PKG_NAME/LICENSE
-%config(noreplace) %attr(0440,root,root) /etc/sudoers.d/hardwaretest-opendcdiag
+%attr(0440,root,root) /etc/sudoers.d/hardwaretest-opendcdiag
 %config(noreplace) %attr(0440,root,root) /etc/sudoers.d/hardwaretest-dmidecode
 /usr/bin/hardwaretest
 /usr/share/applications/hardwaretest.desktop

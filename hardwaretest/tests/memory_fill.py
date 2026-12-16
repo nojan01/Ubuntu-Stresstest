@@ -41,6 +41,7 @@ class MemoryFillRunner(BaseTestRunner):
 
     # Freigeben von mehreren hundert GB dauert länger als 10 s; bei TB-RAM
     # wird die Frist in __init__ mit der RAM-Größe skaliert.
+    exclusive_ram = True
     terminate_grace_seconds = 300
 
     def __init__(
@@ -80,6 +81,8 @@ class MemoryFillRunner(BaseTestRunner):
             "--chunk-mb", str(self.chunk_mb),
             "--pause-seconds", str(self.pause_seconds),
         ]
+        if self._gate_fd is not None:
+            cmd += ["--gate-fd", str(self._gate_fd)]
         if self.memory_mb > 0:
             cmd += ["--memory-mb", str(self.memory_mb)]
         return cmd

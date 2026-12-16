@@ -22,9 +22,9 @@ from hardwaretest.tests.fio_runner import (
 )
 
 
-def _runner(rw="randwrite", size_mb=1024, num_jobs=4, duration=120, verify=True):
+def _runner(rw="randwrite", size_mb=1024, num_jobs=4, duration=120):
     return FioRunner(TestParameters(duration), "/mnt/test/fio.bin", rw, "128k", size_mb, 16,
-                     num_jobs, ioengine="psync", verify=verify)
+                     num_jobs, ioengine="psync")
 
 
 # ----------------------------------------------------------------- Befund 6: Watchdog-Puffer
@@ -35,7 +35,7 @@ def test_watchdog_slack_exceeds_runtime_buffer_and_verify_estimate():
     slack = runner.watchdog_slack_seconds
     assert slack >= 60 + runner.estimated_verify_seconds()
     assert runner.estimated_verify_seconds() > 0
-    long_runner = _runner(duration=3600, verify=False)
+    long_runner = _runner(duration=3600, rw="read")
     assert long_runner.estimated_verify_seconds() == 0
     assert long_runner.watchdog_slack_seconds == pytest.approx(900)
 
@@ -74,7 +74,7 @@ def test_verifying_jobs_get_disjoint_ranges():
     cmd = runner.build_command()
     assert "--numjobs=4" in cmd
     assert "--size=256M" in cmd
-    assert "--offset_increment=256M" in cmd
+    assert not any(a.startswith(("--offset_increment", "--filename", "--runtime", "--time_based", "--unlink")) for a in cmd)
     assert runner.total_size_mb <= 1024
     assert "--verify=crc32c" in cmd
 
@@ -116,18 +116,11 @@ class _RecordingBroker:
         raise AssertionError("fio darf nicht als freier RUN-Befehl laufen")
 
 
-def test_fio_runner_submits_checked_tokens_instead_of_cli(monkeypatch):
-    broker = _RecordingBroker()
-    runner = _runner(size_mb=256, num_jobs=2, duration=30)
-    runner.root_broker = broker
-    job = runner._submit_to_broker(runner.build_command())
-    assert job == "job-x"
-    assert broker.tokens[0] == "--eta=always"
-    assert "@hardwaretest" in broker.tokens
-    assert "filename=/mnt/test/fio.bin" in broker.tokens
-    assert "offset_increment=128M" in broker.tokens
-    assert "group_reporting=1" in broker.tokens
-    assert all(not tok.startswith("--") or tok.startswith("--eta=") for tok in broker.tokens)
+def test_file_runner_refuses_root_broker():
+    runner = _runner()
+    runner.root_broker = _RecordingBroker()
+    with pytest.raises(TestExecutionError):
+        runner._submit_to_broker(runner.build_command())
 
 
 def test_fio_runner_rejects_unknown_cli_arguments_for_broker():
@@ -148,13 +141,13 @@ def test_job_tokens_translate_sections_and_reject_whitespace():
 def test_jobfile_runner_uses_broker_tokens_and_writes_no_local_file(tmp_path):
     broker = _RecordingBroker()
     runner = FioDeviceSweepRunner(TestParameters(0), ["/dev/sda", "/dev/sdb"], "1m", 32,
-                                  ioengine="psync")
+                                  ioengine="psync", device_sizes={"/dev/sda": 1048576, "/dev/sdb": 1048576})
     runner.root_broker = broker
     cmd = runner.build_command()
     assert cmd[-1] == fio_runner._BROKER_JOB_PLACEHOLDER
     assert runner._job_file is None and runner._job_dir is None
     runner._submit_to_broker(cmd)
-    assert broker.tokens[:2] == ["--eta=always", "@global"]
+    assert broker.tokens[0] == "--readonly" and "@global" in broker.tokens
     assert "filename=/dev/sda" in broker.tokens and "filename=/dev/sdb" in broker.tokens
     assert "continue_on_error=read" in broker.tokens
 
@@ -169,11 +162,16 @@ def _fake_fio_broker(tmp_path):
     return RootBroker(str(fake))
 
 
-def test_nvme_full_read_runner_end_to_end_through_real_broker_script(tmp_path):
+def test_nvme_full_read_runner_end_to_end_through_real_broker_script(tmp_path, monkeypatch):
+    from hardwaretest.core import root_broker
+    monkeypatch.setattr(root_broker, "ROOT_BROKER_SCRIPT", root_broker.ROOT_BROKER_SCRIPT.replace(
+        '[ -b "$v" ]', '[ "$v" = /dev/nvme0n1 ]'))
     broker = _fake_fio_broker(tmp_path)
+    with (tmp_path / "fio").open("a") as script:
+        script.write("""echo '{"jobs":[{"jobname":"nvme_full_read_1_nvme0n1","error":0,"read":{"io_bytes":1048576}}]}'\n""")
     lines = []
     runner = FioNvmeFullReadRunner(TestParameters(0), "/dev/nvme0n1", ioengine="psync",
-                                   log_fn=lines.append)
+                                   log_fn=lines.append, total_bytes=1048576)
     runner.check_ras = False
     runner.root_broker = broker
     runner.start()
@@ -182,43 +180,21 @@ def test_nvme_full_read_runner_end_to_end_through_real_broker_script(tmp_path):
     broker.close()
     assert result is not None and result.passed, lines
     text = "\n".join(lines)
-    assert "ARGS: --readonly --eta=always --eta-interval=1000 --status-interval=1" in text
+    assert "--readonly --eta=never --status-interval=1" in text
     assert "[global]" in text and "filename=/dev/nvme0n1" in text and "rw=read" in text
     assert runner._job_file is None
 
 
-def test_destructive_runner_tokens_are_accepted_by_broker_script(tmp_path, monkeypatch):
-    monkeypatch.setattr(fio_runner, "_check_devices_not_mounted", lambda devices, **kw: None)
-    broker = _fake_fio_broker(tmp_path)
-    runner = FioDestructiveRunner(TestParameters(0), ["/dev/sdz"], "1m", 32, passes=2,
-                                  ioengine="libaio")
-    runner.root_broker = broker
-    job = runner._submit_to_broker(runner.build_command())
-    completed = broker._run_job(job, ["fio"], timeout=10)
-    broker.close()
-    assert completed.returncode == 0
-    assert "verify=crc32c" in completed.stdout and "loops=2" in completed.stdout
-    assert "[sdz]" in completed.stdout
-
-
-def test_destructive_runner_on_regular_file_is_rejected_by_broker(tmp_path, monkeypatch):
-    monkeypatch.setattr(fio_runner, "_check_devices_not_mounted", lambda devices, **kw: None)
-    broker = _fake_fio_broker(tmp_path)
-    runner = FioDestructiveRunner(TestParameters(0), [str(tmp_path / "victim")], "1m", 32,
-                                  ioengine="libaio")
-    runner.root_broker = broker
-    with pytest.raises(RuntimeError):
-        runner._submit_to_broker(runner.build_command())
-    broker.close()
-
-
-# ----------------------------------------------------------------- Befund 1: lokale Jobdatei
+def test_destructive_runner_requires_confirmed_identity(tmp_path):
+    for target in ["/dev/sdz", str(tmp_path / "victim")]:
+        with pytest.raises(TestExecutionError):
+            FioDestructiveRunner(TestParameters(0), [target], "1m", 32, ioengine="libaio")
 
 
 def test_local_job_file_is_private(tmp_path, monkeypatch):
     monkeypatch.setattr(fio_runner.tempfile, "gettempdir", lambda: str(tmp_path))
     monkeypatch.setenv("TMPDIR", str(tmp_path))
-    runner = FioDeviceSweepRunner(TestParameters(0), ["/dev/sda"], "1m", 32, ioengine="psync")
+    runner = FioDeviceSweepRunner(TestParameters(0), ["/dev/sda"], "1m", 32, ioengine="psync", total_bytes=1048576)
     cmd = runner.build_command()
     job_file = cmd[-1]
     assert job_file == runner._job_file

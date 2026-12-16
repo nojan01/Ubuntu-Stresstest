@@ -10,6 +10,7 @@ from PySide6.QtCore import QProcess, QProcessEnvironment, QUrl
 from PySide6.QtWidgets import QMessageBox
 
 from hardwaretest.ui.i18n import language_manager
+import contextlib
 
 
 FILE_MANAGERS = ("xdg-open", "nautilus", "dolphin", "thunar", "pcmanfm-qt", "pcmanfm", "nemo", "caja")
@@ -83,10 +84,8 @@ def open_html_report(path, parent=None):
 def open_folder(path, parent=None):
     """Öffnet einen Ordner im Dateimanager (bereinigte Umgebung), notfalls als Verzeichnisliste im Browser."""
     path = Path(path).expanduser()
-    try:
+    with contextlib.suppress(OSError):
         path.mkdir(parents=True, exist_ok=True)
-    except OSError:
-        pass
     for name in FILE_MANAGERS:
         executable = shutil.which(name)
         if executable and start_browser(executable, str(path), path):

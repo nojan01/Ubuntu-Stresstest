@@ -22,7 +22,7 @@ def test_mount_check_blocks_parent_when_partition_mounted(monkeypatch):
 
 def test_mount_check_allows_unmounted_device(monkeypatch):
     monkeypatch.setattr(fio_runner, "_mounted_devices", lambda: {"/dev/sda1"})
-    # Sollte nichts werfen
+    monkeypatch.setattr(fio_runner, "_device_busy_by_exclusive_open", lambda path: False)
     fio_runner._check_devices_not_mounted(["/dev/sdz"])
 
 
@@ -59,7 +59,7 @@ class Test_FioBusyDetection:
 
     def test_exclusive_open_ebusy_blocks_device(self, monkeypatch):
         def fake_open(_path, _flags):
-            raise OSError(fio_runner.errno.EBUSY, "busy")
+            raise OSError(__import__("errno").EBUSY, "busy")
 
         monkeypatch.setattr(fio_runner, "_mounted_devices", lambda: set())
         monkeypatch.setattr(fio_runner.os, "open", fake_open)

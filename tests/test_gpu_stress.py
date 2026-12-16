@@ -93,12 +93,12 @@ def test_gpu_watchdog_keeps_real_errors_and_external_sigterm_is_failure():
 
     for code in (-15, 143):
         runner = GpuStressRunner(TestParameters(60), [0])
-        runner._process = SimpleNamespace(returncode=code, poll=lambda: code)
+        runner._process = SimpleNamespace(returncode=code, poll=lambda code=code: code)
         runner._build_result()
         assert not runner.get_result().passed
         assert runner.get_result().errors == [f"Prozess beendet mit Exit-Code {code}"]
         runner = GpuStressRunner(TestParameters(60), [0])
-        runner._process = SimpleNamespace(returncode=code, poll=lambda: code)
+        runner._process = SimpleNamespace(returncode=code, poll=lambda code=code: code)
         runner._watchdog_terminated = True
         runner._collected_errors = ["GPU 0: FEHLER: Speicherfehler"]
         runner._ras_errors = ["rasdaemon UE"]
@@ -108,6 +108,7 @@ def test_gpu_watchdog_keeps_real_errors_and_external_sigterm_is_failure():
         assert result.errors == ["GPU 0: FEHLER: Speicherfehler", "rasdaemon UE"]
 
 
+@pytest.mark.worker_process
 def test_missing_libcuda_fails(capsys):
     with mock.patch.object(gpu_stress_script, "run_gpu", return_value=1):
         rc = gpu_stress_script.main(["--gpus", "0", "--duration", "1"])

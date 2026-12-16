@@ -73,7 +73,7 @@ def test_zfs_scrub_skips_readonly_and_resilvering_pools(tmp_path, monkeypatch):
 
 def test_zfs_scrub_is_stopped_on_cancel(tmp_path, monkeypatch):
     plan = executor(tmp_path)
-    commands = fake_zfs(monkeypatch, plan, [status("none"), status("running", 10.0)])
+    commands = fake_zfs(monkeypatch, plan, [status("none"), status("running", 10.0), status("cancelled")])
     original_wait = plan._cancel.wait
     def wait(timeout=None):
         plan._cancel.set()
@@ -98,3 +98,41 @@ def test_zfs_step_skipped_without_tools_or_pools(tmp_path, monkeypatch):
     monkeypatch.setattr(test_plan.shutil, "which", lambda _: "/sbin/zpool")
     monkeypatch.setattr(zfs, "list_pools", lambda: [])
     assert plan._run_zfs_scrub().status == "skipped"
+
+
+def test_foreign_paused_scrub_is_untouched(tmp_path, monkeypatch):
+    plan = executor(tmp_path)
+    commands = fake_zfs(monkeypatch, plan, [status("paused")])
+    assert plan._run_zfs_scrub().status == "skipped"
+    assert not commands
+
+
+def test_status_read_failure_retries_then_stops_owned_pool(tmp_path, monkeypatch):
+    plan = executor(tmp_path)
+    commands = fake_zfs(monkeypatch, plan, [])
+    sequence = iter([status("none"), None, None, None, status("cancelled")])
+
+    def read(_pool):
+        value = next(sequence)
+        if value is None:
+            raise OSError("zpool absent")
+        return value
+
+    monkeypatch.setattr(zfs, "read_status", read)
+    result = plan._run_zfs_scrub()
+    assert result.status == "failed"
+    assert commands == [["zpool", "scrub", "tank"], ["zpool", "scrub", "-s", "tank"]]
+    assert sum("zpool absent" in line for line in result.details) == 3
+    assert not any("unbestätigt" in line for line in result.details)
+
+
+def test_zfs_reused_name_never_stops_replacement(tmp_path, monkeypatch):
+    plan = executor(tmp_path)
+    commands = fake_zfs(monkeypatch, plan, [status("none"), status("unknown")])
+    replacement = zfs.ZfsPool("tank", "999", "ONLINE", 1, 0, 1)
+    sequence = iter([[POOL], [replacement]])
+    monkeypatch.setattr(zfs, "list_pools", lambda: next(sequence))
+    result = plan._run_zfs_scrub()
+    assert commands == [["zpool", "scrub", "tank"]]
+    assert result.status == "failed"
+    assert any("unbestätigt" in line for line in result.details)

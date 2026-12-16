@@ -62,7 +62,7 @@ build() {
     rm -rf "$dir"
     meson setup "$dir" "$WORK/src" --buildtype=release -Dstatic_libstdcpp=true -Dselftests=false \
         -Dmarch_base="$march" -Dexecutable_name="$name" ${CPP_ARGS:+-Dcpp_args="$CPP_ARGS"} >/dev/null
-    ninja -C "$dir" >/dev/null
+    ninja -C "$dir" -j "${BUILD_JOBS:-4}"
     strip -o "$DEST/$name" "$dir/$name"
     chmod 0755 "$DEST/$name"
     echo "gebaut: $DEST/$name ($("$DEST/$name" --version))"

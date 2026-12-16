@@ -48,9 +48,12 @@ import traceback
 from typing import Callable, List, Optional, Tuple
 
 try:
+    from hardwaretest.tests.worker_process import can_fork_workers
     from hardwaretest.tests.memory_fill_policy import minimum_reserve_mb, memory_budget, MAX_WORKERS
     from hardwaretest.tests.memory_fill_guard import ram_fill_lock, RamFillBusy
 except ModuleNotFoundError:  # direct execution of this standalone worker script
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from worker_process import can_fork_workers
     from memory_fill_policy import minimum_reserve_mb, memory_budget, MAX_WORKERS
     from memory_fill_guard import ram_fill_lock, RamFillBusy
 
@@ -930,7 +933,11 @@ def _run_parallel(kind: str, chunks: List[Chunk], builder: PatternBuilder,
         return _check_segments(chunks, builder, part, progress, dropped,
                                invert=kind == "invert")
 
-    if workers == 1 or not hasattr(os, "fork"):
+    if workers > 1 and not can_fork_workers():
+        print("RAM-Test: Parallelstart nicht sicher möglich. Prüfe alle Segmente "
+              "im aktuellen Prozess.", flush=True)
+        workers = 1
+    if workers == 1:
         reporter = _ProgressReporter(verb, grand_total)
 
         def _progress(done: int) -> None:
@@ -1503,7 +1510,7 @@ def _run_cycles(
 
 def run_cycles(duration_seconds: int, memory_mb: int = 0, reserve_mb: int = 2048,
                chunk_mb: int = 256, quick: bool = False, pause_seconds: float = 3.0,
-               parent_pid: int = 0) -> int:
+               parent_pid: int = 0, gate_fd: int | None = None) -> int:
     global _parent_watch
     previous = _parent_watch
     watcher = _ParentWatch(parent_pid) if parent_pid > 0 else None
@@ -1511,7 +1518,7 @@ def run_cycles(duration_seconds: int, memory_mb: int = 0, reserve_mb: int = 2048
     try:
         if not _parent_alive():
             return 2
-        with ram_fill_lock():
+        with ram_fill_lock(gate_fd):
             result = _run_cycles(duration_seconds, memory_mb, reserve_mb, chunk_mb, quick, pause_seconds)
         return 2 if watcher is not None and not watcher.alive() else result
     except RamFillBusy as exc:
@@ -1554,6 +1561,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Pause zwischen den Zyklen in Sekunden, waehrend der der "
              "Speicher freigegeben bleibt (Standard: 3). 0 = keine Pause.",
     )
+    parser.add_argument("--gate-fd", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--parent-pid", type=int, default=0, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     try:
@@ -1564,7 +1572,7 @@ def main(argv: list[str] | None = None) -> int:
             chunk_mb=args.chunk_mb,
             quick=args.quick,
             pause_seconds=args.pause_seconds,
-            parent_pid=args.parent_pid,
+            parent_pid=args.parent_pid, gate_fd=args.gate_fd,
         )
     except KeyboardInterrupt:
         print("Abbruch durch Benutzer (SIGINT).", flush=True)

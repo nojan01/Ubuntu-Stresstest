@@ -44,7 +44,7 @@ done
 # Exit 0, was zu falschen "bereits installiert"-Meldungen fuehrt.
 pkg_installed() {
     dpkg-query -W -f='${Status}' "$1" 2>/dev/null \
-        | grep -q "^install ok installed$"
+        | grep "^install ok installed$" >/dev/null
 }
 
 # ── Helfer ────────────────────────────────────────────────────────────────────
@@ -87,7 +87,7 @@ _needs_update=true
 if [[ -d "$_apt_lists_dir" ]]; then
     # Pruefe, ob ueberhaupt Package-Listen vorhanden sind und juenger als 24h
     if find "$_apt_lists_dir" -maxdepth 1 -name '*Packages*' -mtime -1 2>/dev/null \
-        | grep -q .; then
+        | grep . >/dev/null; then
         _needs_update=false
     fi
 fi
@@ -100,7 +100,8 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 TARGET_USER="${SUDO_USER:-$(logname 2>/dev/null || echo root)}"
-TARGET_HOME=$(eval echo "~${TARGET_USER}")
+TARGET_HOME=$(getent passwd "$TARGET_USER" | cut -d: -f6)
+[[ -n "$TARGET_HOME" && -d "$TARGET_HOME" ]] || { fail "Zielbenutzer fehlt"; exit 1; }
 ICON_SOURCE="$REPO_DIR/assets/hardwaretest.svg"
 
 # ── Puppy Linux / TrixiePup-Erkennung ────────────────────────────────────────
@@ -676,29 +677,27 @@ elif command -v mprime &>/dev/null; then
     ok "mprime im PATH gefunden: $(command -v mprime)"
 else
     warn "Prime95 (mprime) nicht gefunden."
-    if confirm "Prime95 jetzt herunterladen und ins Projekt integrieren?"; then
+    if [[ ! "$PRIME_SHA256" =~ ^[[:xdigit:]]{64}$ ]]; then
+        warn "Prime95 übersprungen. Für den Download PRIME95_SHA256 angeben."
+    elif confirm "Prime95 jetzt herunterladen und ins Projekt integrieren?"; then
         ensure_tmp
-        cd "$TMP_DIR"
+        cd "$TMP_DIR" || exit 1
         info "Lade Prime95 herunter..."
         _prime_archive="${PRIME_URL##*/}"
         if ! wget -q --show-progress "$PRIME_URL" -O "$_prime_archive"; then
             fail "Download fehlgeschlagen ($PRIME_URL)."
             warn "Prime95 uebersprungen – Blend-Tests nicht verfuegbar."
-            cd "$REPO_DIR"
+            cd "$REPO_DIR" || exit 1
         elif [[ ! -s "$_prime_archive" ]]; then
             fail "Heruntergeladene Datei ist leer (Server-Fehler?)."
             warn "Prime95 uebersprungen – Blend-Tests nicht verfuegbar."
-            cd "$REPO_DIR"
+            cd "$REPO_DIR" || exit 1
         else
-            if [[ -n "$PRIME_SHA256" ]]; then
-                printf '%s  %s\n' "$PRIME_SHA256" "$_prime_archive" | sha256sum -c - || {
-                    fail "Prime95-Pruefsumme stimmt nicht."
-                    cd "$REPO_DIR"
-                    exit 1
-                }
-            else
-                warn "Keine PRIME95_SHA256 gesetzt; Download wird ohne Pruefsumme verwendet."
-            fi
+            printf '%s  %s\n' "$PRIME_SHA256" "$_prime_archive" | sha256sum -c - || {
+                fail "Prime95-Pruefsumme stimmt nicht."
+                cd "$REPO_DIR" || exit 1
+                exit 1
+            }
             mkdir -p "$PRIME_DIR"
             info "Entpacke nach $PRIME_DIR..."
             if ! tar -xzf "$_prime_archive" -C "$PRIME_DIR" 2>/dev/null; then
@@ -713,7 +712,7 @@ else
                     fail "mprime-Binary fehlt nach dem Entpacken: $PRIME_BIN"
                 fi
             fi
-            cd "$REPO_DIR"
+            cd "$REPO_DIR" || exit 1
         fi
     else
         warn "Prime95 übersprungen – Blend-Tests stehen nicht zur Verfügung."
@@ -785,58 +784,41 @@ else
         info "Alternativer Viewer verfügbar: $_alt_viewer"
     fi
 
-    if confirm "jless jetzt installieren? (empfohlener JSON-Reader für Systemreports)"; then
+    if [[ ! "$JLESS_SHA256" =~ ^[[:xdigit:]]{64}$ ]]; then
+        warn "jless übersprungen. Für den Download JLESS_SHA256 angeben."
+    elif confirm "jless jetzt installieren? (empfohlener JSON-Reader für Systemreports)"; then
         ensure_tmp
-        JLESS_DL_URL=""
-        # GitHub API: neuestes Release von PaulJuliusMartinez/jless
-        if command -v curl &>/dev/null && command -v jq &>/dev/null; then
-            info "Ermittle aktuelle jless-Version von GitHub..."
-            JLESS_DL_URL=$(curl -fsSL \
-                "https://api.github.com/repos/PaulJuliusMartinez/jless/releases/latest" 2>/dev/null \
-                | jq -r '.assets[] | select(.name | test("x86_64.*linux")) | .browser_download_url' 2>/dev/null \
-                | head -1) || true
-        fi
-
-        if [[ -n "$JLESS_DL_URL" ]]; then
-            info "Lade jless herunter..."
-            cd "$TMP_DIR"
-            if curl -fsSL -o jless-release.zip "$JLESS_DL_URL" 2>/dev/null; then
-                if [[ -n "$JLESS_SHA256" ]]; then
-                    printf '%s  %s\n' "$JLESS_SHA256" jless-release.zip | sha256sum -c - || {
-                        fail "jless-Pruefsumme stimmt nicht."
-                        cd "$REPO_DIR"
-                        exit 1
-                    }
-                else
-                    warn "Keine JLESS_SHA256 gesetzt; Download wird ohne Pruefsumme verwendet."
-                fi
-                mkdir -p jless-extract
-                unzip -o jless-release.zip -d jless-extract &>/dev/null 2>&1 || \
-                    tar -xzf jless-release.zip -C jless-extract 2>/dev/null || true
-                # Binary finden (kann direkt oder in Unterordner liegen)
-                _JLESS_FOUND=$(find "$TMP_DIR/jless-extract" -name "jless" -type f 2>/dev/null | head -1)
-                if [[ -z "$_JLESS_FOUND" ]]; then
-                    # Manche Releases packen das Binary direkt ohne Ordner
-                    _JLESS_FOUND=$(find "$TMP_DIR" -name "jless" -type f ! -path "*/jless-extract/*" 2>/dev/null | head -1)
-                fi
-                if [[ -n "$_JLESS_FOUND" && -f "$_JLESS_FOUND" ]]; then
-                    cp "$_JLESS_FOUND" "$JLESS_BIN"
-                    chmod +x "$JLESS_BIN"
-                    ok "jless installiert: $JLESS_BIN"
-                else
-                    warn "jless-Binary nicht im Archiv gefunden."
-                    info "Manuell installieren: https://github.com/PaulJuliusMartinez/jless/releases"
-                fi
-            else
-                warn "Download von jless fehlgeschlagen."
-                info "Manuell: https://github.com/PaulJuliusMartinez/jless/releases"
+        JLESS_DL_URL="https://github.com/PaulJuliusMartinez/jless/releases/download/v0.9.0/jless-v0.9.0-x86_64-unknown-linux-gnu.zip"
+        info "Lade jless herunter..."
+        cd "$TMP_DIR" || exit 1
+        if curl -fsSL -o jless-release.zip "$JLESS_DL_URL" 2>/dev/null; then
+            printf '%s  %s\n' "$JLESS_SHA256" jless-release.zip | sha256sum -c - || {
+                fail "jless-Pruefsumme stimmt nicht."
+                cd "$REPO_DIR" || exit 1
+                exit 1
+            }
+            mkdir -p jless-extract
+            unzip -o jless-release.zip -d jless-extract &>/dev/null 2>&1 || \
+                tar -xzf jless-release.zip -C jless-extract 2>/dev/null || true
+            # Binary finden (kann direkt oder in Unterordner liegen)
+            _JLESS_FOUND=$(find "$TMP_DIR/jless-extract" -name "jless" -type f 2>/dev/null | head -1)
+            if [[ -z "$_JLESS_FOUND" ]]; then
+                # Manche Releases packen das Binary direkt ohne Ordner
+                _JLESS_FOUND=$(find "$TMP_DIR" -name "jless" -type f ! -path "*/jless-extract/*" 2>/dev/null | head -1)
             fi
-            cd "$REPO_DIR"
+            if [[ -n "$_JLESS_FOUND" && -f "$_JLESS_FOUND" ]]; then
+                cp "$_JLESS_FOUND" "$JLESS_BIN"
+                chmod +x "$JLESS_BIN"
+                ok "jless installiert: $JLESS_BIN"
+            else
+                warn "jless-Binary nicht im Archiv gefunden."
+                info "Manuell installieren: https://github.com/PaulJuliusMartinez/jless/releases"
+            fi
         else
-            warn "Konnte aktuelle jless-Version nicht ermitteln (GitHub API)."
-            info "Manuell installieren: https://github.com/PaulJuliusMartinez/jless/releases"
-            info "  Oder via Cargo:     cargo install jless"
+            warn "Download von jless fehlgeschlagen."
+            info "Manuell: https://github.com/PaulJuliusMartinez/jless/releases"
         fi
+        cd "$REPO_DIR" || exit 1
     else
         if [[ -n "${_alt_viewer:-}" ]]; then
             info "jless übersprungen – '$_alt_viewer' wird als Fallback verwendet."
@@ -872,6 +854,7 @@ fi
 
 # PATH sicherstellen
 ensure_local_bin_on_path() {
+    # shellcheck disable=SC2016  # Expanded by the target user at login.
     local snippet='export PATH="$HOME/.local/bin:$PATH"'
     local files=("$TARGET_HOME/.profile" "$TARGET_HOME/.bashrc")
     for file in "${files[@]}"; do
@@ -964,7 +947,7 @@ else
     info "  $REPO_DIR/.venv/bin/python -c 'import PySide6'"
     info "  ldd $REPO_DIR/.venv/lib/python*/site-packages/PySide6/Qt/lib/libQt6Core.so.6 | grep 'not found'"
     echo ""
-    if "$REPO_DIR/.venv/bin/pip" list 2>/dev/null | grep -qi pyside6; then
+    if "$REPO_DIR/.venv/bin/pip" list 2>/dev/null | grep -i pyside6 >/dev/null; then
         warn "PySide6-Paket ist installiert, aber Import schlaegt fehl."
         info "Vermutlich fehlen Systembibliotheken. Versuche Nachinstallation..."
         _missing_libs=(

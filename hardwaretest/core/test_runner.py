@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import contextlib
 from dataclasses import dataclass, field
-import ctypes
+import shutil
 import os
 import re
-import signal
 import subprocess
 import threading
 import time
@@ -15,6 +14,8 @@ from pathlib import Path
 from typing import Callable, List, Optional, Union
 
 from hardwaretest.core import ras, session_log
+from hardwaretest.core.paths import system_tool_env
+from hardwaretest.tests.memory_fill_guard import acquire_gate, RamFillBusy
 
 
 LogCallback = Callable[[str], None]
@@ -58,7 +59,6 @@ _FAILURE_PATTERNS = [
     re.compile(r"speicherfehler", re.IGNORECASE),
 ]
 
-from hardwaretest.tests.memory_fill_guard import ram_fill_active
 
 
 # Rückgabecodes, die bei einem ausdrücklich vom Bediener abgebrochenen
@@ -67,12 +67,6 @@ from hardwaretest.tests.memory_fill_guard import ram_fill_active
 _TERMINATED_EXIT_CODES = {-15, -9, -2, 128, 143, 137, 130}
 _MAX_STORED_ERRORS = 200
 RAS_UNREADABLE = "rasdaemon: Ereignisse konnten nicht gelesen werden."
-
-
-def _child_preexec() -> None:
-    """Ask Linux to terminate child processes when the GUI process exits."""
-    with contextlib.suppress(Exception):
-        ctypes.CDLL(None).prctl(1, signal.SIGTERM)
 
 
 @dataclass
@@ -84,9 +78,12 @@ class TestResult:
     exit_code: Optional[int]
     # Hinweise, die das Ergebnis nicht verschlechtern (z. B. korrigierte Hardwarefehler).
     warnings: List[str] = field(default_factory=list)
+    abort_reason: str = ""
 
     @property
     def status_text(self) -> str:
+        if self.abort_reason and self.passed:
+            return f"ABGEBROCHEN ({self.abort_reason})"
         if self.passed:
             return "BESTANDEN ✓"
         return f"FEHLER GEFUNDEN ✗ ({len(self.errors)} Treffer)"
@@ -143,6 +140,7 @@ class BaseTestRunner:
         self._collected_errors: List[str] = []
         self._result: Optional[TestResult] = None
         self._aborted = False
+        self.abort_reason = ""
         # Das Ergebnis wird genau einmal erstellt – egal ob stop(), Watchdog
         # oder der Ausgabe-Thread zuerst das Prozessende feststellt.
         self._finalize_lock = threading.RLock()
@@ -163,6 +161,8 @@ class BaseTestRunner:
         self._ras_unreadable = False
 
     def _log_line(self, message: str) -> None:
+        if "\ufffd" in message and not self._finalized:
+            self._remember_error("Unvollständige Testausgabe: ungültiges UTF-8")
         session_log.write(self.log_name, message)
         # Der Aufrufer (z. B. Gesamttest) protokolliert dieselbe Zeile nicht noch einmal.
         with session_log.quiet():
@@ -171,15 +171,47 @@ class BaseTestRunner:
     def build_command(self) -> List[str]:  # pragma: no cover - abstract hook
         raise NotImplementedError
 
+    exclusive_ram = False
+    reserved_gate: Optional[int] = None
+    _gate_fd: Optional[int] = None
+
+    def _release_gate(self) -> None:
+        with self._finalize_lock:
+            fd, self._gate_fd = self._gate_fd, None
+            if fd is not None:
+                os.close(fd)
+
     def start(self) -> None:
-        if ram_fill_active():
-            raise TestExecutionError("RAM-Fülltest läuft: Weitere Tests sind bis zum Ende gesperrt.")
-        if self._process and self._process.poll() is None:
+        if self.is_running() or not self.wait_finished(timeout=0):
             raise TestExecutionError("Test läuft bereits")
+        try:
+            self._gate_fd = acquire_gate(exclusive=self.exclusive_ram, inherited=self.reserved_gate)
+        except (RamFillBusy, OSError) as exc:
+            raise TestExecutionError(str(exc)) from exc
+        try:
+            self._start_process()
+        except BaseException:
+            self._watchdog_cancel.set()
+            if self._broker_job:
+                self.root_broker.kill(self._broker_job)
+                self.root_broker.done(self._broker_job)
+                self._broker_job = None
+            if self._process and self._process.poll() is None:
+                self._terminate_process(self.stop_grace_seconds)
+            self._release_gate()
+            self._cleanup_after_output()
+            raise
+
+    def _start_process(self) -> None:
+        self._watchdog_cancel = threading.Event()
+        self._watchdog_thread = None
+        self._process = None
+        self._dropped_error_count = 0
         self._collected_errors = []
         self._result = None
         self._finalized = False
         self._aborted = False
+        self.abort_reason = ""
         cmd = self.build_command()
         self._ras_errors = []
         self._ras_warnings = []
@@ -195,25 +227,65 @@ class BaseTestRunner:
         else:
             self._log(f"Starte: {' '.join(cmd)}")
         self._start_time = time.time()
+        # Avoid Python callbacks between fork and exec in a threaded Qt process.
+        if not shutil.which(cmd[0]):
+            raise FileNotFoundError(cmd[0])
+        env = system_tool_env() if cmd[0] == "fio" else None
+        if os.path.isfile("/usr/bin/setpriv"):
+            cmd = ["/usr/bin/setpriv", "--pdeathsig", "TERM", "--", *cmd]
         self._process = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             stdin=subprocess.PIPE,
             text=True,
-            cwd=self._work_dir,
-            preexec_fn=_child_preexec if os.name == "posix" else None,
+            cwd=self._work_dir, env=env,
+            encoding="utf-8", errors="replace",
+            pass_fds=(self._gate_fd,) if self.exclusive_ram else (),
         )
         session_log.test_started(str(id(self)), self.log_name, " ".join(str(part) for part in cmd))
-        self._stdout_thread = threading.Thread(target=self._stream_output, daemon=True)
+        self._stdout_thread = threading.Thread(target=self._read_until_finished, daemon=True)
         self._stdout_thread.start()
         # Watchdog: beendet den Prozess automatisch nach der eingestellten Dauer
-        self._watchdog_cancel.clear()
         if self._use_watchdog and self.params.duration_seconds > 0:
             self._watchdog_thread = threading.Thread(
                 target=self._watchdog_timer, daemon=True
             )
             self._watchdog_thread.start()
+
+    def _read_until_finished(self) -> None:
+        process = self._process
+        try:
+            self._stream_output()
+        except Exception as exc:
+            # A parser or UI callback must never leave a process with no reader.
+            message = f"Unvollständige Testausgabe ({type(exc).__name__}): {exc}"
+            self._remember_error(message)
+            if process and process.poll() is None:
+                # Privileged helpers observe EOF on their control pipe.
+                with contextlib.suppress(OSError):
+                    if process.stdin:
+                        process.stdin.close()
+                with contextlib.suppress(Exception):
+                    self._terminate_process(self.stop_grace_seconds)
+                if process.poll() is None:
+                    try:
+                        process.kill()
+                        process.wait(timeout=5)
+                    except (OSError, subprocess.TimeoutExpired) as stop_error:
+                        self._remember_error(f"Prozessende nicht bestätigt: {stop_error}")
+            if self._result is None:
+                with contextlib.suppress(Exception):
+                    BaseTestRunner._finalize_result(self)
+            if self._result is None:
+                self._result = TestResult(False, [message], 0, process.returncode if process else None)
+        finally:
+            self._watchdog_cancel.set()
+            self._release_gate()
+            self._cleanup_after_output()
+
+    def _cleanup_after_output(self) -> None:
+        """Release runner-specific resources even after a broken output stream."""
 
     def _submit_to_broker(self, cmd: List[str]) -> str:
         """Auftrag an die Root-Sitzung übergeben; liefert die Job-Kennung."""
@@ -267,7 +339,7 @@ class BaseTestRunner:
         process = self._process
         if process is None:
             return False
-        return process.poll() is None or self._result is None
+        return self._result is None or process.poll() is None
 
     def wait_finished(self, timeout: Optional[float] = None) -> bool:
         """Wartet auf Ausgabe- und Watchdog-Thread; True, wenn beide beendet sind."""
@@ -316,16 +388,21 @@ class BaseTestRunner:
         with self._finalize_lock:
             if self._finalized:
                 return
+            self._watchdog_cancel.set()
             self._finalized = True
-            self._build_result()
+            try:
+                self._build_result()
+            except Exception as exc:
+                self._result = TestResult(False, [*self._collected_errors, f"Auswertung fehlgeschlagen: {exc}"],
+                                          0, self._process.returncode if self._process else None)
             result = self._result
             if result is not None:
                 for error in result.errors[:20]:
                     session_log.write(self.log_name, "FEHLER: " + error, important=True)
                 session_log.test_finished(
                     str(id(self)), self.log_name,
-                    f"{result.status_text}, Exit-Code {result.exit_code}, {result.duration_actual:.0f} s"
-                    + (", abgebrochen" if self._aborted else ""))
+                    f"{result.status_text}, "
+                    f"Exit-Code {result.exit_code}, {result.duration_actual:.0f} s")
 
     def _process_finished(self) -> bool:
         process = self._process
@@ -364,6 +441,7 @@ class BaseTestRunner:
             duration_actual=elapsed,
             exit_code=exit_code,
             warnings=list(self._ras_warnings),
+            abort_reason=(self.abort_reason or "Manuell gestoppt") if self._aborted else "",
         )
 
     def _ras_runner(self):
@@ -417,7 +495,7 @@ class BaseTestRunner:
         if self._finalized:
             return  # stop() hat das Ergebnis bereits erstellt
         self._finalize_result()
-        if self._result:
+        if self._result and not self._aborted:
             self._log(f"Test beendet – Ergebnis: {self._result.status_text}")
         else:
             self._log("Test beendet.")

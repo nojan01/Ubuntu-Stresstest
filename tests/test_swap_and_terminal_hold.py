@@ -44,7 +44,7 @@ def test_xterm_hold_wraps_command_in_shell(monkeypatch):
     )
     monkeypatch.setattr(
         utils,
-        "_start_detached_clean",
+        "launch_host_program",
         lambda executable, args: started.append((executable, list(args))) or True,
     )
 

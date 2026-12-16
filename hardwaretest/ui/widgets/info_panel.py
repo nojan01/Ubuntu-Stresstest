@@ -27,7 +27,7 @@ from hardwaretest.core.paths import resource_path
 from hardwaretest.core.system_info import SystemInfo, read_system_info, is_running_as_root
 from hardwaretest.ui.report_browser import open_in_browser
 from hardwaretest.ui.report_html import json_to_html_report
-from hardwaretest.ui.utils import launch_command_in_terminal
+from hardwaretest.ui.utils import launch_command_in_terminal, launch_host_program
 from hardwaretest.ui.i18n import language_manager
 from hardwaretest.ui.system_events import system_events
 
@@ -195,7 +195,7 @@ class InfoPanel(QWidget):
         viewer_name = Path(viewer).name
         if viewer_name == "app":
             # JSON Viewer (Tauri-App) – bevorzugter grafischer JSON-Viewer
-            if not QProcess.startDetached(viewer, [str(path)]):
+            if not launch_host_program(viewer, [str(path)]) and not open_in_browser(path):
                 QMessageBox.critical(
                     self,
                     "Fehler",
@@ -232,7 +232,7 @@ class InfoPanel(QWidget):
                     "jq konnte nicht gestartet werden.",
                 )
             return
-        if not QProcess.startDetached(viewer, [str(path)]):
+        if not launch_host_program(viewer, [str(path)]):
             QMessageBox.critical(
                 self,
                 "Fehler",

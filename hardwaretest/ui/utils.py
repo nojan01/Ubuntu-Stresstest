@@ -84,7 +84,7 @@ def launch_command_in_terminal(
                 terminal_args += ["bash", "-lc", _wrap_hold_command(command)]
         else:
             terminal_args += list(command)
-        if _start_detached_clean(resolved, terminal_args):
+        if launch_host_program(resolved, terminal_args):
             return True
     return False
 
@@ -113,10 +113,10 @@ def launch_system_monitor_in_terminal(
     return None
 
 
-def _start_detached_clean(executable: str, args: Sequence[str]) -> bool:
+def launch_host_program(executable: str, args: Sequence[str]) -> bool:
     """Startet ein Host-Programm ohne die PyInstaller-Bibliothekspfade.
 
-    Das gebuendelte LD_LIBRARY_PATH/QT_PLUGIN_PATH wuerde sonst in das Terminal
+    Das gebuendelte LD_LIBRARY_PATH/QT_PLUGIN_PATH wuerde sonst an das externe Programm
     vererbt und kann dessen Start (glib/GTK-Konflikte) verhindern.
     """
     from hardwaretest.ui.report_browser import browser_environment

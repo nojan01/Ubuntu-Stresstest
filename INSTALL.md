@@ -1,6 +1,10 @@
 # Hardwaretest – Installationsanleitung
 
-## Hinweise zu Version 0.3.27
+## Hinweise zu Version 0.3.28
+
+Keine externen Speicherlasten starten, während Hardwaretest Swap deaktiviert.
+Die Sperre für Swap- und Teststarts gilt für Hardwaretest-Instanzen. Andere
+Programme können weiterhin Speicher belegen.
 
 Nach dem Update alle laufenden Hardwaretest-Fenster schließen und die Anwendung
 neu starten. Der Passwortdialog verwendet dann wieder die mitgelieferten
@@ -51,7 +55,7 @@ ist eine ältere Alternative für den Quellcode.
 
 ## 2. Installation per .deb-Paket (empfohlen)
 
-1. `hardwaretest_0.3.27_amd64.deb` herunterladen.
+1. `hardwaretest_0.3.28_amd64.deb` herunterladen.
 2. Die Datei im Dateimanager doppelt anklicken.
 3. Im Paketinstallationsprogramm **Installieren** wählen und das
    Administratorkennwort eingeben.
@@ -82,7 +86,7 @@ sudo apt remove hardwaretest
 
 ```bash
 sudo mkdir -p /opt/hardwaretest
-sudo unzip Hardwaretest-v0.3.27.zip -d /opt/hardwaretest
+sudo unzip Hardwaretest-v0.3.28.zip -d /opt/hardwaretest
 ```
 
 ### Schritt 2 – In das Projektverzeichnis wechseln
@@ -136,7 +140,7 @@ Nach erfolgreicher Installation:
 ## 4. Inhalt des Installations-Zips
 
 ```
-Hardwaretest-v0.3.27.zip
+Hardwaretest-v0.3.28.zip
 ├── INSTALL.md                       ← diese Anleitung
 ├── README.md                        ← Feature-Übersicht
 ├── pyproject.toml                   ← Python-Projektdefinition

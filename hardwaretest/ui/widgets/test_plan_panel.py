@@ -119,7 +119,7 @@ class TestPlanPanel(QWidget):
         self.ram_check = QCheckBox("RAM-Verifikation (stress-ng)")
         self.ram_duration = self._seconds_spin(60)
         self.ram_percent = QSpinBox()
-        self.ram_percent.setRange(10, 90)
+        self.ram_percent.setRange(10, 80)
         self.ram_percent.setValue(70)
         self.ram_percent.setSuffix(" %")
         self.ram_fill_check = QCheckBox("RAM-Fülltest (gesamter freier Speicher)")

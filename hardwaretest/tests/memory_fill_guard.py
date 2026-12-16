@@ -38,7 +38,7 @@ def acquire_gate(*, exclusive: bool, inherited: int | None = None) -> int:
         return fd
     except BlockingIOError as exc:
         os.close(fd)
-        raise RamFillBusy("RAM-Fülltest erfordert exklusiven Zugriff. Bitte andere Tests beenden.") from exc
+        raise RamFillBusy("RAM-Fülltest, RAM-Lasttest und Swap-Deaktivierung benötigen exklusiven Zugriff. Bitte laufende Vorgänge beenden.") from exc
     except BaseException:
         os.close(fd)
         raise

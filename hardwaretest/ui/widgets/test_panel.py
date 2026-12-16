@@ -35,6 +35,7 @@ from hardwaretest.core.system_info import (
     read_system_info,
 )
 from hardwaretest.core.test_runner import BaseTestRunner, TestParameters
+from hardwaretest.tests.memory_fill_policy import stress_memory_limit_mb
 from hardwaretest.tests.stress_ng import STRESS_NG_MODES, StressNgRunner
 from hardwaretest.ui.utils import (
     launch_command_in_terminal,
@@ -269,6 +270,9 @@ class TestPanel(QWidget):
         self._refresh_system_info(update_memory_value=True)
 
     def start_test(self) -> None:
+        if self._swap_worker is not None:
+            self._append_log("Bitte das Ende der Swap-Deaktivierung abwarten.")
+            return
         if self.runner and self.runner.is_running():
             return
         self._refresh_system_info(update_memory_value=False)
@@ -315,6 +319,9 @@ class TestPanel(QWidget):
             cpu_mask=cpu_mask,
         )
         mode = self.mode_box.currentData() or "combined"
+        if mode in ("ram", "combined") and stress_memory_limit_mb(self._system_info.available_memory_mb) < 64:
+            self._append_log("Zu wenig verfügbarer RAM für Test und Systemreserve.")
+            return
         self._append_log(f"Testmodus: {STRESS_NG_MODES.get(mode, {}).get('label', mode)}")
 
         # Warnung bei aktivem Swap und RAM-intensivem Test
@@ -435,6 +442,9 @@ class TestPanel(QWidget):
         """Deaktiviert Swap – prueft Sicherheit, dann im Hintergrund-Thread."""
         if self._swap_worker is not None:
             return
+        if self.runner and self.runner.is_running():
+            self._append_log("Vor dem Deaktivieren von Swap bitte den laufenden Test beenden.")
+            return
         # 0. Refresh system info so the safety check is up-to-date.
         self._refresh_system_info(update_memory_value=False)
 
@@ -453,6 +463,7 @@ class TestPanel(QWidget):
         password: Optional[str] = None
 
         # 3. Disable the button and show progress while the thread runs.
+        self.start_btn.setEnabled(False)
         self.swap_btn.setEnabled(False)
         self.swap_btn.setText(language_manager.tr("Swap wird deaktiviert …"))
         self._append_log("Swap-Deaktivierung laeuft (Hintergrund-Thread) …")
@@ -482,12 +493,12 @@ class TestPanel(QWidget):
         QMessageBox.warning(
             self,
             "Swap-Deaktivierung",
-            f"Swap konnte nicht deaktiviert werden:\n{error_msg}\n\n"
-            "Manuell ausfuehren: sudo swapoff -a",
+            f"Swap konnte nicht deaktiviert werden:\n{error_msg}",
         )
 
     def _on_swap_worker_finished(self, worker=None) -> None:
         if release_worker(self, "_swap_worker", worker):
+            self.start_btn.setEnabled(not (self.runner and self.runner.is_running()))
             self._refresh_system_info(update_memory_value=False)
 
     # -- slots for the background swap-on worker -----------------------------
@@ -563,12 +574,14 @@ class TestPanel(QWidget):
         if self.reserve_cores.value() > max_reserve:
             self.reserve_cores.setValue(max_reserve)
         self._update_core_limits()
-        self.memory_mb.setMaximum(max(info.available_memory_mb, self.memory_mb.minimum()))
+        limit = stress_memory_limit_mb(info.available_memory_mb)
+        self.memory_mb.setMaximum(max(limit, self.memory_mb.minimum()))
+        self.memory_mb.setToolTip("Das RAM-Budget reserviert für das System mindestens 2 GiB oder 20 % des verfügbaren RAM, je nachdem, was größer ist.")
         if update_memory_value:
-            self.memory_mb.setValue(info.available_memory_mb)
+            self.memory_mb.setValue(min(limit, info.available_memory_mb * 7 // 10))
 
         # Swap-Button Status
-        self.swap_btn.setEnabled(info.swap_enabled)
+        self.swap_btn.setEnabled(info.swap_enabled and self._swap_worker is None)
         if not info.swap_enabled:
             self.swap_btn.setText(language_manager.tr("Swap bereits deaktiviert"))
         else:

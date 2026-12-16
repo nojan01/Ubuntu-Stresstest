@@ -6,7 +6,10 @@ from typing import List, Optional
 import re
 import shutil
 
-from hardwaretest.core.test_runner import BaseTestRunner, TestParameters
+import psutil
+
+from hardwaretest.core.test_runner import BaseTestRunner, TestExecutionError, TestParameters
+from hardwaretest.tests.memory_fill_policy import stress_memory_limit_mb
 
 
 # ---------------------------------------------------------------------------
@@ -88,6 +91,17 @@ class StressNgRunner(BaseTestRunner):
         # zu tun hat. Standardmaessig AUS, weil es auf belasteten Systemen
         # zu einem effektiv inaktiven Test fuehrt (false-OK).
         self.sched_idle = sched_idle
+        self.exclusive_ram = self.mode in ("ram", "combined", "ram_bandwidth")
+
+    def _start_process(self) -> None:
+        # The gate is held now. The UI snapshot can be stale by the time we get here.
+        if self.mode in ("ram", "combined"):
+            limit = stress_memory_limit_mb(psutil.virtual_memory().available >> 20)
+            if limit < 64 or (self.params.memory_bytes or 0) > limit << 20:
+                raise TestExecutionError(
+                    f"RAM-Budget zu groß. Aktuell sind mit Systemreserve maximal {limit} MiB verfügbar."
+                )
+        super()._start_process()
 
     def build_command(self) -> List[str]:
         params = self.params

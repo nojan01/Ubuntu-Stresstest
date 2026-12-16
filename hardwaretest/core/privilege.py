@@ -85,7 +85,9 @@ def askpass_path() -> Path:
     global _helper_dir
     parent = _runtime_dir()
     command = " ".join(shlex.quote(part) for part in self_command_for_user())
-    content = f'#!/bin/sh\nexec {command} --askpass "$@"\n'
+    # sudo strips LD_LIBRARY_PATH but can leave PyInstaller's process markers.
+    # Start a fresh bootloader so Python and Qt use their bundled OpenSSL.
+    content = f'#!/bin/sh\nexport PYINSTALLER_RESET_ENVIRONMENT=1\nexec {command} --askpass "$@"\n'
     with _helper_lock:
         if _helper_dir is None or Path(_helper_dir.name).parent != parent:
             _helper_dir = tempfile.TemporaryDirectory(prefix=_ASKPASS_NAME + "-", dir=parent)

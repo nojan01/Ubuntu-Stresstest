@@ -88,6 +88,11 @@ def test_start_does_not_oversubscribe_after_whole_core_rounding(panel_factory, m
         def start(self):
             pass
 
+    # The fake runner needs no stress-ng installation on the test host.
+    which = panel_module.shutil.which
+    monkeypatch.setattr(panel_module.shutil, "which",
+                        lambda name, *a, **kw: "/usr/bin/stress-ng" if name == "stress-ng"
+                        else which(name, *a, **kw))
     monkeypatch.setattr(panel_module, "StressNgRunner", FakeRunner)
     panel = panel_factory()
     panel.cores.setValue(61)

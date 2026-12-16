@@ -420,6 +420,11 @@ class TemperatureWidget(QWidget):
             or "socket" in name
         )
 
+    @staticmethod
+    def _is_core_sensor(temp: CpuTemperature) -> bool:
+        label = (temp.label or "").lower()
+        return label.startswith("core ") or label.startswith("tccd")
+
     def _render_compact(
         self,
         summaries: List[CpuChipSummary],
@@ -434,9 +439,7 @@ class TemperatureWidget(QWidget):
 
         # Count sensor readings, not logical CPUs or inferred physical cores.
         # Package, ACPI and AMD die sensors must not masquerade as extra cores.
-        cpu_core_temps = [
-            t for t in all_temps if (t.label or "").lower().startswith("core ")
-        ]
+        cpu_core_temps = [t for t in all_temps if self._is_core_sensor(t)]
         hint = language_manager.tr(
             "Gezählt werden Kern-Temperatursensoren, nicht logische CPUs. "
             "Hyperthreading-Threads teilen sich einen physischen Kern und dessen Sensor; "
@@ -455,9 +458,7 @@ class TemperatureWidget(QWidget):
             if s.critical > 0 and s.temp_max >= s.critical:
                 any_critical = True
 
-            sensor_count = sum(
-                (t.label or "").lower().startswith("core ") for t in s.per_core
-            )
+            sensor_count = sum(self._is_core_sensor(t) for t in s.per_core)
             sensor_text = language_manager.tr(
                 "{count} Kernsensoren", count=sensor_count
             )

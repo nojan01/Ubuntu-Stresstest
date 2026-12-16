@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 from hardwaretest.ui.ilo_login import IloLoginDialog
 from hardwaretest.core.ilo_local import LocalIloSession, is_ilo7
 from hardwaretest.core import distro
-from hardwaretest.core import hpe_raid, ipmi, privilege
+from hardwaretest.core import hpe_raid, ipmi, pcie, pcie_iml, privilege
 from hardwaretest.core.root_broker import RootAuthorizationError, RootBroker
 from hardwaretest.core.system_info import read_edac_info
 from hardwaretest.ui.i18n import language_manager
@@ -415,9 +415,13 @@ class ProliantPanel(QWidget):
         self.iml_search = QLineEdit()
         self.iml_search.textChanged.connect(self.show_iml)
         self.iml_count = QLabel()
+        self.iml_analyze_btn = QPushButton()
+        self.iml_analyze_btn.setEnabled(False)
+        self.iml_analyze_btn.clicked.connect(self.analyze_pcie)
         iml_filters.addWidget(self.iml_filter)
         iml_filters.addWidget(self.iml_search, 1)
         iml_filters.addWidget(self.iml_count)
+        iml_filters.addWidget(self.iml_analyze_btn)
         iml_layout.addLayout(iml_filters)
         self.iml_error = QLabel()
         self.iml_error.setWordWrap(True)
@@ -672,6 +676,12 @@ class ProliantPanel(QWidget):
         self.iml_filter.setCurrentIndex(max(0, iml_mode))
         self.iml_filter.blockSignals(False)
         self.iml_search.setPlaceholderText(_t("Suchen …", "Search …"))
+        self.iml_analyze_btn.setText(_t("PCIe-Fehler analysieren", "Analyze PCIe errors"))
+        self.iml_analyze_btn.setToolTip(_t(
+            "Wertet PCIe-Einträge im IML aus: betroffenes Gerät, Fehlerart in Klartext, gemeinsamer "
+            "PCIe-Switch und ein Verdacht, was defekt sein könnte.",
+            "Evaluates PCIe entries in the IML: affected device, error type in plain words, shared "
+            "PCIe switch and a suspicion of what may be faulty."))
         if self._data:
             self.show_result(self._data)
 
@@ -1048,6 +1058,34 @@ class ProliantPanel(QWidget):
         self.iml_error.setVisible(bool(error))
         self.iml_count.setText(_t(f"{len(entries)} von {len(data.get('iml') or [])}",
                                   f"{len(entries)} of {len(data.get('iml') or [])}"))
+        pcie_events = pcie_iml.parse_events(data.get("iml") or [])
+        self.iml_analyze_btn.setEnabled(bool(pcie_events))
+        self.iml_analyze_btn.setText(
+            _t(f"PCIe-Fehler analysieren ({len(pcie_events)})", f"Analyze PCIe errors ({len(pcie_events)})")
+            if pcie_events else _t("PCIe-Fehler analysieren", "Analyze PCIe errors"))
+
+    def pcie_analysis(self) -> "pcie_iml.Analysis | None":
+        events = pcie_iml.parse_events((self._data or {}).get("iml") or [])
+        if not events:
+            return None
+        return pcie_iml.analyze(events, pcie.list_devices(), pcie.acs_disabled_at_boot())
+
+    def analyze_pcie(self) -> None:
+        analysis = self.pcie_analysis()
+        if analysis is None:
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle(_t("PCIe-Fehler aus dem IML", "PCIe errors from the IML"))
+        layout = QVBoxLayout(dialog)
+        view = QPlainTextEdit(analysis.text(language_manager.language))
+        view.setReadOnly(True)
+        layout.addWidget(view)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.button(QDialogButtonBox.StandardButton.Close).setText(_t("Schließen", "Close"))
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        dialog.resize(900, 560)
+        dialog.exec()
 
     def export(self):
         if not self._data:
@@ -1108,6 +1146,10 @@ class ProliantPanel(QWidget):
             f"<table><tr><th>#</th><th>{_t('Erstellt', 'Created')}</th><th>{_t('Aktualisiert', 'Updated')}</th>"
             f"<th>{_t('Anzahl', 'Count')}</th><th>{_t('Kategorie', 'Category')}</th><th>{_t('Meldung', 'Message')}</th>"
             f"<th>{_t('Bewertung', 'Rating')}</th></tr>{rows(iml)}</table>"))
+        analysis = self.pcie_analysis()
+        if analysis is not None:
+            doc.add_section(_t("PCIe-Fehler aus dem IML (Analyse)", "PCIe errors from the IML (analysis)"), "text",
+                            text=analysis.text(language_manager.language))
         doc.add_section(_t("Speicher / ECC", "Memory / ECC"), "text", text=data["ecc"][1] + "\n\n" + data["ecc"][2])
         if raid_html:
             doc.add_section(_t("RAID-Controller", "RAID controllers"), "html", text=raid_html)

@@ -76,6 +76,7 @@ def launch_command_in_terminal(
             "lxterminal",
             "sakura",
             "st",
+            "xterm",
         }:
             if binary in {"x-terminal-emulator", "terminology", "rxvt", "rxvt-unicode", "urxvt", "st"}:
                 terminal_args += [_wrap_hold_single_string(command)]
@@ -86,6 +87,30 @@ def launch_command_in_terminal(
         if _start_detached_clean(resolved, terminal_args):
             return True
     return False
+
+
+def system_monitor_button_text(binary: Optional[str] = None) -> str:
+    """Return the label for the preferred installed system monitor."""
+    if binary == "tmfmc":
+        return "TMFMC starten"
+    if binary == "btop":
+        return "btop starten"
+    if shutil.which("tmfmc"):
+        return "TMFMC starten"
+    if shutil.which("btop"):
+        return "btop starten"
+    return "Systemmonitor starten"
+
+
+def launch_system_monitor_in_terminal(
+    geometry: Optional[Tuple[int, int]] = None,
+) -> Optional[str]:
+    """Launch TMFMC when available, falling back to btop."""
+    for binary in ("tmfmc", "btop"):
+        resolved = shutil.which(binary)
+        if resolved and launch_command_in_terminal([resolved], geometry=geometry):
+            return binary
+    return None
 
 
 def _start_detached_clean(executable: str, args: Sequence[str]) -> bool:

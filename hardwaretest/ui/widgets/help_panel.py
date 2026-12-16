@@ -111,7 +111,8 @@ nicht-destruktiv – mit Ausnahme von <b>Disk (Destruktiv)</b>.
       5 Minuten; nach sehr kurzen Tests fehlen sie dann noch. Alle Einträge:
       <code>sudo ras-mc-ctl --errors</code>.</li>
   <li><b>Hilfsknöpfe:</b> „Systemwerte aktualisieren“ liest freien RAM, Swap und
-      CPU-Anzahl neu ein. „btop starten“ öffnet den Systemmonitor, „Kernel-Logs“
+      CPU-Anzahl neu ein. „Systemmonitor starten“ öffnet TMFMC, wenn verfügbar,
+      sonst btop. „Kernel-Logs“
       und „MCE-Logs“ zeigen <code>dmesg</code> bzw. Machine-Check-Einträge – nach
       jedem Test einmal ansehen.</li>
   <li><b>Root-Rechte:</b> Gerätetests, NVMe, Dateisystem, ProLiant Info und Teile
@@ -380,8 +381,8 @@ Mehrsockel-Systemen damit auch über den anderen Speichercontroller).</li>
 <li><b>Moving Inversion</b> (wenn die Restzeit reicht): erneut
 lesen und vergleichen, invertiert schreiben, das Invertierte prüfen. Findet Bits,
 die mit der Zeit kippen, und Kopplungen beim Umschalten aller Bits.</li>
-<li><b>Freigeben</b> und kurze Pause (Speicherrückgang in btop sichtbar). Der Testspeicher
-ist Shmem (in btop „Cached“) und wird per MADV_REMOVE sofort ausgestanzt. Bei sehr
+<li><b>Freigeben</b> und kurze Pause (Speicherrückgang im Systemmonitor sichtbar). Der Testspeicher
+ist Shmem (im Systemmonitor unter „Cached“) und wird per MADV_REMOVE sofort ausgestanzt. Bei sehr
 großem RAM (TB-Bereich) braucht der Kernel einige Zeit, bis der Speicher wieder
 als verfügbar gilt; der Test wartet darauf (ca. 1 s je 8 GB, max. 10 min) und
 protokolliert die Wartezeit.</li>
@@ -406,7 +407,7 @@ ein fester Wert belegt genau diese Menge je Zyklus.</li>
 <li><b>Blockgroesse:</b> Größe der Einzelblöcke (Standard 256 MB). Kleinere Blöcke
 helfen bei fragmentiertem Speicher, größere sind schneller.</li>
 <li><b>Pause je Zyklus:</b> Wartezeit mit freigegebenem Speicher (Standard 3 s),
-sodass der Rückgang z. B. in btop sichtbar ist. 0 = sofort weiter.</li>
+sodass der Rückgang z. B. im Systemmonitor sichtbar ist. 0 = sofort weiter.</li>
 <li><b>Swap deaktivieren</b> vor dem Start, sonst wird Testspeicher ausgelagert
 und die Aussage verwässert.</li>
 </ul>
@@ -831,6 +832,40 @@ und Kühlung vorsehen.</p>
 
 <hr>
 
+<h2>Tab: PCIe</h2>
+<p>
+Übersicht aller PCIe-Geräte für die Fehlersuche bei PCIe-Bus-Fehlern (z. B. „PCI Express Bus Error“
+im iLO-Protokoll). Alles wird lesend aus dem Kernel (sysfs) gelesen, Gerätenamen kommen von
+<code>lspci</code>.
+</p>
+<ul>
+  <li><b>Link max. / aktuell:</b> maximal mögliche und tatsächlich ausgehandelte PCIe-Generation und
+      Lane-Zahl. „Link max.“ berücksichtigt beide Enden des Links: Eine x16-Karte an einem x8-Steckplatz
+      oder x8-Switch-Port hat ein Maximum von x8 und ist mit x8 in Ordnung (Anzeige z. B. „Gen3 x8 (Gerät
+      Gen3 x16)“). Gelb wird nur markiert, wenn der Link schmaler ist als beide Seiten können – das deutet
+      auf Steckplatz, Riser, Kabel oder Karte hin. Eine niedrigere Generation ist im Leerlauf oft normal
+      (Energiesparen, besonders bei GPUs) und nur ein Hinweis; unter Last erneut prüfen.</li>
+  <li><b>Firmware first (HPE ProLiant):</b> Auf ProLiants fängt die Firmware PCIe-Fehler ab und schreibt sie
+      ins iLO-Protokoll (IML); die AER-Zähler hier bleiben dann 0. Der Tab weist darauf hin. Auswertung:
+      Tab „ProLiant Info“ → „Integrated Management Log (IML)“ → <b>„PCIe-Fehler analysieren“</b> – zeigt das
+      betroffene Gerät (Slot, Adresse), die Fehlerart in Klartext, ob mehrere Geräte am selben PCIe-Switch
+      hängen, und einen Verdacht, was defekt sein könnte.</li>
+  <li><b>AER-Zähler:</b> korrigierbare, nicht-fatale und fatale Fehler je Gerät seit dem Systemstart
+      (Advanced Error Reporting). Korrigierbare Fehler (gelb) sind einzeln harmlos, viele davon zeigen
+      aber eine schlechte Verbindung; nicht-fatale und fatale Fehler (rot) sind ernst. Der Bericht listet
+      die einzelnen Fehlerarten (z. B. RxErr, BadTLP, BadDLLP, Completion Timeout). „–“ bedeutet: AER ist
+      für dieses Gerät nicht aktiv; dann sind Fehler nur im iLO-Protokoll (Tab „ProLiant Info“) sichtbar.</li>
+  <li><b>Überwachung:</b> „Überwachung starten“ merkt sich die Zähler und prüft alle 5 Sekunden.
+      Währenddessen einen Lasttest im passenden Tab starten (NVIDIA GPU, NVMe, Netzwerk, Gesamttest);
+      neue Fehler erscheinen je Gerät in der Spalte „Neu seit Start“ und zeigen, welcher Steckplatz betroffen ist.</li>
+  <li><b>Kernel-Meldungen:</b> AER-, Link- und DPC-Meldungen des aktuellen Starts (journalctl/dmesg),
+      bei Bedarf über sudo.</li>
+  <li><b>Bericht speichern:</b> HTML-Bericht mit Geräteliste, Fehlerarten, Überwachungsergebnis und
+      Kernel-Meldungen in ~/Downloads.</li>
+</ul>
+
+<hr>
+
 <h2>Tab: System</h2>
 <p>
 Technische Übersicht ohne Last: Prozessor je Sockel (Modell, Family/Model/Stepping,
@@ -1036,7 +1071,8 @@ non-destructive – except <b>Disk (Destructive)</b>.
       kernel may report corrected CPU errors up to 5 minutes late, so very short
       tests can miss them. All entries: <code>sudo ras-mc-ctl --errors</code>.</li>
   <li><b>Helper buttons:</b> "Refresh system values" re-reads free RAM, swap and
-      CPU count. "Start btop" opens the system monitor, "Kernel logs" and
+      CPU count. "Start system monitor" opens TMFMC when available, otherwise btop.
+      "Kernel logs" and
       "MCE logs" show <code>dmesg</code> and machine-check entries – look at them
       once after every test.</li>
   <li><b>Root privileges:</b> device tests, NVMe, Filesystem, ProLiant Info and parts
@@ -1305,8 +1341,8 @@ systems this also goes through the other memory controller).</li>
 <li><b>Moving inversion</b> (if enough time is left): read and
 compare again, write the inverted pattern, verify it. Finds bits that flip over
 time and coupling faults when all bits toggle.</li>
-<li><b>Free</b> and short pause (the memory drop is visible in btop). The test memory
-is shmem (shown as "Cached" in btop) and is punched out at once via MADV_REMOVE. With very
+<li><b>Free</b> and short pause (the memory drop is visible in the system monitor). The test memory
+is shmem (shown as "Cached" in the system monitor) and is punched out at once via MADV_REMOVE. With very
 large RAM (terabytes) the kernel needs some time until the memory is reported as
 available again; the test waits for it (about 1 s per 8 GB, max. 10 min) and logs
 the waiting time.</li>
@@ -1331,7 +1367,7 @@ value allocates exactly this amount per cycle.</li>
 <li><b>Block size:</b> size of the individual blocks (default 256 MB). Smaller blocks
 help with fragmented memory, larger ones are faster.</li>
 <li><b>Pause per cycle:</b> waiting time with memory released (default 3 s) so the
-drop is visible e.g. in btop. 0 = continue immediately.</li>
+drop is visible e.g. in the system monitor. 0 = continue immediately.</li>
 <li><b>Disable swap</b> before starting, otherwise test memory gets paged out and
 the result is diluted.</li>
 </ul>
@@ -1739,6 +1775,38 @@ weekend runs over several rounds, reproducing sporadic errors. <b>Not useful:</b
 targeted troubleshooting of a single component – use the individual tabs with more
 options for that. The read test detects read errors but does not verify file
 contents or filesystem checksums. Provide enough free memory and cooling.</p>
+
+<hr>
+
+<h2>Tab: PCIe</h2>
+<p>
+Overview of all PCIe devices for troubleshooting PCIe bus errors (e.g. “PCI Express Bus Error” in the
+iLO log). Everything is read-only from the kernel (sysfs); device names come from <code>lspci</code>.
+</p>
+<ul>
+  <li><b>Link max / current:</b> maximum possible and actually negotiated PCIe generation and lane count.
+      “Link max” considers both ends of the link: an x16 card in an x8 slot or x8 switch port has a maximum
+      of x8 and is fine at x8 (shown e.g. as “Gen3 x8 (device Gen3 x16)”). Yellow is used only when the link
+      is narrower than both sides support – pointing to slot, riser, cable or card. A lower generation is
+      often normal at idle (power saving, especially GPUs) and only a hint; check again under load.</li>
+  <li><b>Firmware first (HPE ProLiant):</b> on ProLiants the firmware intercepts PCIe errors and writes them
+      to the iLO log (IML); the AER counters here then stay 0. The tab points this out. To evaluate: tab
+      “ProLiant Info” → “Integrated Management Log (IML)” → <b>“Analyze PCIe errors”</b> – shows the affected
+      device (slot, address), the error type in plain words, whether several devices share a PCIe switch,
+      and a suspicion of what may be faulty.</li>
+  <li><b>AER counters:</b> correctable, non-fatal and fatal errors per device since system start
+      (Advanced Error Reporting). Single correctable errors (yellow) are harmless, many of them indicate a
+      poor connection; non-fatal and fatal errors (red) are serious. The report lists the individual error
+      types (e.g. RxErr, BadTLP, BadDLLP, Completion Timeout). “–” means AER is not active for this device;
+      errors are then only visible in the iLO log (tab “ProLiant Info”).</li>
+  <li><b>Monitoring:</b> “Start monitoring” remembers the counters and checks every 5 seconds. Meanwhile
+      start a load test in the matching tab (NVIDIA GPU, NVMe, network, test plan); new errors appear per
+      device in the column “New since start” and show which slot is affected.</li>
+  <li><b>Kernel messages:</b> AER, link and DPC messages of the current boot (journalctl/dmesg), via sudo
+      if needed.</li>
+  <li><b>Save report:</b> HTML report with device list, error types, monitoring result and kernel
+      messages in ~/Downloads.</li>
+</ul>
 
 <hr>
 

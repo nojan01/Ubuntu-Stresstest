@@ -26,7 +26,12 @@ from hardwaretest.core.system_info import cpu_sockets
 from hardwaretest.core.test_runner import TestParameters
 from hardwaretest.tests.opendcdiag import OpenDcDiagRunner, default_opendcdiag_path, runs_as_root
 from hardwaretest.ui.i18n import language_manager
-from hardwaretest.ui.utils import build_mcelog_command, launch_command_in_terminal
+from hardwaretest.ui.utils import (
+    build_mcelog_command,
+    launch_command_in_terminal,
+    launch_system_monitor_in_terminal,
+    system_monitor_button_text,
+)
 from hardwaretest.ui.widgets.report_bar import ReportBar, runner_report
 from hardwaretest.ui.widgets.temperature_widget import TemperatureWidget
 
@@ -102,7 +107,7 @@ class OpenDcDiagPanel(QWidget):
         self.start_btn = QPushButton("OpenDCDiag starten")
         self.stop_btn = QPushButton("Stop")
         self.stop_btn.setEnabled(False)
-        self.btop_btn = QPushButton("btop starten")
+        self.btop_btn = QPushButton(language_manager.tr(system_monitor_button_text()))
         self.mce_btn = QPushButton("MCE-Logs")
 
         duration = QWidget()
@@ -137,7 +142,7 @@ class OpenDcDiagPanel(QWidget):
         self.timer.timeout.connect(self._update_progress)
         self.start_btn.clicked.connect(self.start_test)
         self.stop_btn.clicked.connect(self.stop_test)
-        self.btop_btn.clicked.connect(self._launch_btop)
+        self.btop_btn.clicked.connect(self._launch_system_monitor)
         self.mce_btn.clicked.connect(self._launch_mcelog)
         self.log_signal.connect(self.log_view.append)
 
@@ -240,9 +245,14 @@ class OpenDcDiagPanel(QWidget):
             self.result_label.setText(language_manager.tr("✗ FEHLER – {error}", error="; ".join(result.errors[:3])))
             self.result_label.setStyleSheet("color: #ff6257; font-size: 14px; font-weight: bold; padding: 4px;")
 
-    def _launch_btop(self) -> None:
-        if not launch_command_in_terminal(["btop"], geometry=(110, 44)):
-            self.log_view.append(language_manager.tr("btop konnte nicht gestartet werden. Bitte Installation pruefen."))
+    def _launch_system_monitor(self) -> None:
+        binary = launch_system_monitor_in_terminal(geometry=(110, 44))
+        if binary is None:
+            self.log_view.append(language_manager.tr(
+                "Kein Systemmonitor konnte gestartet werden. Bitte Installation pruefen."
+            ))
+        else:
+            self.btop_btn.setText(language_manager.tr(system_monitor_button_text(binary)))
 
     def _launch_mcelog(self) -> None:
         if not launch_command_in_terminal(build_mcelog_command()):

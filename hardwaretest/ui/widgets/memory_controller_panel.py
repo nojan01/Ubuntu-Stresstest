@@ -22,7 +22,13 @@ from PySide6.QtWidgets import (
 from hardwaretest.core.system_info import SystemInfo, read_system_info
 from hardwaretest.core.test_runner import BaseTestRunner, TestParameters
 from hardwaretest.tests.memory_controller import MC_STRESSORS, MemoryControllerRunner
-from hardwaretest.ui.utils import launch_command_in_terminal, build_klog_command, build_mcelog_command
+from hardwaretest.ui.utils import (
+    launch_command_in_terminal,
+    launch_system_monitor_in_terminal,
+    system_monitor_button_text,
+    build_klog_command,
+    build_mcelog_command,
+)
 from hardwaretest.ui.i18n import language_manager
 from hardwaretest.ui.system_events import system_events
 from hardwaretest.ui.widgets.report_bar import ReportBar, runner_report
@@ -96,7 +102,7 @@ class MemoryControllerPanel(QWidget):
         self.start_btn = QPushButton("Speichercontroller-Test starten")
         self.stop_btn = QPushButton("Stop")
         self.stop_btn.setEnabled(False)
-        self.btop_btn = QPushButton("btop starten")
+        self.btop_btn = QPushButton(language_manager.tr(system_monitor_button_text()))
         self.klog_btn = QPushButton("Kernel-Logs")
         self.mce_btn = QPushButton("MCE-Logs")
 
@@ -140,7 +146,7 @@ class MemoryControllerPanel(QWidget):
 
         self.start_btn.clicked.connect(self.start_test)
         self.stop_btn.clicked.connect(self.stop_test)
-        self.btop_btn.clicked.connect(self._launch_btop)
+        self.btop_btn.clicked.connect(self._launch_system_monitor)
         self.klog_btn.clicked.connect(self._launch_klogs)
         self.mce_btn.clicked.connect(self._launch_mcelog)
         self.log_signal.connect(self._append_log)
@@ -304,9 +310,14 @@ class MemoryControllerPanel(QWidget):
         self.duration_minutes.setValue(minutes)
         self.duration_seconds.setValue(secs)
 
-    def _launch_btop(self) -> None:
-        if not launch_command_in_terminal(["btop"], geometry=(110, 44)):
-            self._append_log("btop konnte nicht gestartet werden. Bitte Installation pruefen.")
+    def _launch_system_monitor(self) -> None:
+        binary = launch_system_monitor_in_terminal(geometry=(110, 44))
+        if binary is None:
+            self._append_log(language_manager.tr(
+                "Kein Systemmonitor konnte gestartet werden. Bitte Installation pruefen."
+            ))
+        else:
+            self.btop_btn.setText(language_manager.tr(system_monitor_button_text(binary)))
 
     def _launch_klogs(self) -> None:
         if not launch_command_in_terminal(build_klog_command()):

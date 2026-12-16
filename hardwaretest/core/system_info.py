@@ -56,9 +56,15 @@ def read_cpu_temperatures() -> List[CpuTemperature]:
             # Cores. Core-IDs sind auf Xeons lueckenhaft und je Sockel
             # verschieden, daher den Sockel hier mitgeben.
             socket = -1
+            amd_marker = None
             for entry in temps[chip_name]:
                 label = entry.label or chip_name
                 parts = label.split()
+                if chip_name in ("k10temp", "zenpower") and temps[chip_name]:
+                    if amd_marker is None:
+                        amd_marker = temps[chip_name][0].label or chip_name
+                    if label == amd_marker:
+                        socket += 1
                 if (label.lower().startswith("package id") and len(parts) >= 3
                         and parts[-1].isdigit()):
                     socket = int(parts[-1])
@@ -184,7 +190,11 @@ def summarize_cpu_temperatures(
     else:
         # Kein Package: nach Label-Praefix gruppieren (AMD, ARM, etc.)
         for t in temps:
-            chip_key = _chip_key_for_temp(t)
+            if t.chip_name in ("k10temp", "zenpower") and (t.label or "").startswith("Tccd"):
+                socket_id = t.socket if t.socket >= 0 else 0
+                chip_key = f"CPU {socket_id} (Socket {socket_id})"
+            else:
+                chip_key = _chip_key_for_temp(t)
             chips.setdefault(chip_key, []).append(t)
 
     # Packages herausnehmen (internes Hilfsfeld)
@@ -648,6 +658,10 @@ def enable_swap(*, password: Optional[str] = None) -> None:
             if proc.returncode != 0:
                 failures.append(f"{device}: {proc.stderr.strip()}")
         if not failures:
+            if not _active_swap_devices():
+                raise RuntimeError(
+                    "swapon wurde ohne Fehler beendet, aber es ist kein Swap aktiv."
+                )
             return
 
     cmd, stdin_data = _build_swapon_cmd(password=password)
@@ -669,6 +683,10 @@ def enable_swap(*, password: Optional[str] = None) -> None:
         stderr = proc.stderr.strip()
         raise RuntimeError(
             f"swapon fehlgeschlagen (exit {proc.returncode}): {stderr}"
+        )
+    if not _active_swap_devices():
+        raise RuntimeError(
+            "swapon wurde ohne Fehler beendet, aber es ist kein Swap aktiv."
         )
 
 

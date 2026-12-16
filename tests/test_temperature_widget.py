@@ -130,3 +130,40 @@ def test_read_cpu_temperatures_assigns_socket(monkeypatch):
     assert [(t.label, t.socket) for t in temps] == [
         ("Package id 0", 0), ("Core 0", 0), ("Core 8", 0),
         ("Package id 1", 1), ("Core 0", 1), ("Core 10", 1)]
+
+
+def test_amd_ccd_temperatures_are_assigned_to_sockets_and_grouped(monkeypatch):
+    from types import SimpleNamespace as NS
+    from hardwaretest.core import system_info
+
+    def entry(label):
+        return NS(label=label, current=40.0, high=80.0, critical=90.0)
+
+    sensors = {
+        "k10temp": [
+            entry("Tctl"),
+            entry("Tccd0"),
+            entry("Tccd1"),
+            entry("Tctl"),
+            entry("Tccd0"),
+            entry("Tccd1"),
+        ],
+    }
+    monkeypatch.setattr(system_info.psutil, "sensors_temperatures", lambda: sensors)
+
+    temps = system_info.read_cpu_temperatures()
+    summaries = system_info.summarize_cpu_temperatures(temps)
+
+    assert [(temp.label, temp.socket) for temp in temps] == [
+        ("Tctl", 0),
+        ("Tccd0", 0),
+        ("Tccd1", 0),
+        ("Tctl", 1),
+        ("Tccd0", 1),
+        ("Tccd1", 1),
+    ]
+    assert [(summary.chip_name, summary.core_count) for summary in summaries] == [
+        ("Tctl", 2),
+        ("CPU 0 (Socket 0)", 2),
+        ("CPU 1 (Socket 1)", 2),
+    ]

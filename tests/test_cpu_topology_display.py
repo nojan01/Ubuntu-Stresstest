@@ -3,7 +3,11 @@
 import pytest
 from PySide6.QtWidgets import QApplication, QLabel
 
-from hardwaretest.core.system_info import CpuTemperature, SystemInfo
+from hardwaretest.core.system_info import (
+    CpuTemperature,
+    SystemInfo,
+    summarize_cpu_temperatures,
+)
 from hardwaretest.ui.i18n import language_manager
 from hardwaretest.ui.widgets import temperature_widget, test_panel as panel_module
 
@@ -157,6 +161,24 @@ def test_incomplete_sensors_do_not_claim_total_physical_core_count(monkeypatch):
     try:
         assert "Kernsensoren: 16" in widget._temp_summary_label.text()
         assert "physische Kerne" not in widget._temp_summary_label.text()
+    finally:
+        widget.close()
+        widget.deleteLater()
+
+
+def test_amd_ccd_sensors_are_included_in_compact_temperature_details(monkeypatch):
+    monkeypatch.setattr(language_manager, "_language", "de")
+    monkeypatch.setattr(temperature_widget.ipmi, "refresh_sel_counts_async", lambda: None)
+    readings = [
+        CpuTemperature(current=40 + socket, label=f"Tccd{ccd}", chip_name="k10temp", socket=socket)
+        for socket in range(2)
+        for ccd in range(2)
+    ]
+    widget = temperature_widget.TemperatureWidget()
+    try:
+        widget._render_compact(summarize_cpu_temperatures(readings), readings)
+        assert "Kernsensoren: 4" in widget._temp_summary_label.text()
+        assert len(widget._core_detail._temps) == 4
     finally:
         widget.close()
         widget.deleteLater()

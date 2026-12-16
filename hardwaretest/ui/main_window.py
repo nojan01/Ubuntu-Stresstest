@@ -42,6 +42,7 @@ from hardwaretest.ui.widgets.filesystem_panel import FilesystemPanel
 from hardwaretest.ui.widgets.monitoring_panel import MonitoringPanel
 from hardwaretest.ui.widgets.zfs_panel import ZfsPanel
 from hardwaretest.ui.widgets.proliant_panel import ProliantPanel
+from hardwaretest.ui.widgets.pcie_panel import PciePanel
 from hardwaretest.ui.widgets.system_panel import SystemPanel
 from hardwaretest.ui.i18n import language_manager
 from hardwaretest.ui.report_browser import open_folder
@@ -169,6 +170,9 @@ class MainWindow(QMainWindow):
         self.zfs_panel.busy_changed.connect(self._filesystem_busy)
         self.monitoring_panel.safety_stop.connect(self._safety_stop)
         self.monitoring_panel.guard_released.connect(self._release_temperature_lock)
+
+        self.pcie_panel = PciePanel()
+        self._tabs.addTab(self.pcie_panel, "PCIe")
 
         self.system_panel = SystemPanel()
         self._tabs.addTab(self.system_panel, "System")

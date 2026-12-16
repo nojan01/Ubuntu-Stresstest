@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from hardwaretest.core import pcie
+from hardwaretest.core import ipmi, pcie
 from hardwaretest.core.report import STATUS_FAILED, STATUS_PASSED, STATUS_WARNING
 from hardwaretest.ui.i18n import language_manager
 
@@ -112,6 +112,7 @@ def test_kernel_messages_filters_and_falls_back_to_root(monkeypatch):
 def panel(monkeypatch, sysfs):
     QApplication.instance() or QApplication([])
     monkeypatch.setattr(language_manager, "_language", "de")
+    monkeypatch.setattr(ipmi, "is_proliant", lambda: False)
     from hardwaretest.ui.widgets import pcie_panel
     widget = pcie_panel.PciePanel()
     root, slots = sysfs
@@ -133,6 +134,35 @@ def test_panel_rates_devices_and_overall(panel):
     assert widget.table.rowCount() == 4
     widget.only_issues.setChecked(True)
     assert widget.table.rowCount() == 3
+
+
+@pytest.mark.parametrize("is_proliant", [False, True])
+def test_firmware_first_hint_is_proliant_only(panel, is_proliant):
+    widget, _, _ = panel
+    widget._is_proliant = is_proliant
+    widget._firmware_first = True
+
+    _, text = widget.overall()
+
+    assert ("Firmware first" in text) is is_proliant
+    assert ("iLO-Protokoll" in text) is is_proliant
+
+
+def test_missing_aer_on_non_proliant_does_not_mention_ilo(panel):
+    widget, _, _ = panel
+    widget._devices = [
+        pcie.PcieDevice(
+            address="0000:01:00.0",
+            max_link=pcie.Link("16.0 GT/s PCIe", 16),
+            current_link=pcie.Link("16.0 GT/s PCIe", 16),
+            aer={},
+        )
+    ]
+
+    _, text = widget.overall()
+
+    assert "keine AER-Zähler verfügbar" in text
+    assert "iLO" not in text
 
 
 def test_panel_monitoring_shows_new_errors_and_report(panel, monkeypatch):

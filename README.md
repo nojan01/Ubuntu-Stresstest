@@ -2,6 +2,12 @@
 
 PySide6-Anwendung zum Starten von Hardware-Stresstests für **PCs, Workstations und Server**. Nutzt bewährte Werkzeuge: `stress-ng`, `Prime95 (mprime)`, `OpenDCDiag`, `fio`. Zielplattformen sind **Ubuntu 24.04 und 26.04 (amd64)** sowie **AlmaLinux/RHEL/Rocky 9 und 10 (x86_64, RPM)**. Andere Distributionen werden nicht zugesichert. Optionale HPE-Smart-Array-Funktionen sind ausdrücklich als **HPE-spezifisch** gekennzeichnet und für normale PCs nicht erforderlich.
 
+### Neu in 0.3.25
+
+- Der PCIe-Hinweis auf Firmware-First und iLO erscheint nur auf erkannten
+  ProLiant-/Synergy-Systemen. Auf anderen Plattformen wird bei fehlenden
+  AER-Zählern ein allgemeiner Hinweis angezeigt.
+
 ### Neu in 0.3.24
 
 - NVIDIA-Testergebnis: Zurückscrollen und Textauswahl bleiben während laufender Tests

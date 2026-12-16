@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from hardwaretest.core import pcie
+from hardwaretest.core import ipmi, pcie
 from hardwaretest.core.report import STATUS_FAILED, STATUS_INFO, STATUS_PASSED, STATUS_WARNING, Report
 from hardwaretest.ui.i18n import language_manager
 from hardwaretest.ui.widgets.report_bar import ReportBar
@@ -55,6 +55,7 @@ class PciePanel(QWidget):
         self._worker: Optional[_ScanWorker] = None
         self._pending_kernel = False
         self._firmware_first: Optional[bool] = None
+        self._is_proliant = ipmi.is_proliant()
 
         layout = QVBoxLayout(self)
         hint = QLabel()
@@ -268,7 +269,7 @@ class PciePanel(QWidget):
         text = self.text(
             f"{len(devices)} PCIe-Geräte, {aer_devices} mit AER-Zählern. Fehler: {failed}, Auffällig: {warned}.",
             f"{len(devices)} PCIe devices, {aer_devices} with AER counters. Errors: {failed}, findings: {warned}.")
-        if self._firmware_first:
+        if self._firmware_first and self._is_proliant:
             text += self.text(
                 " Diese Plattform meldet PCIe-Fehler über die Firmware (Firmware first, Standard bei HPE ProLiant): "
                 "Die AER-Zähler hier bleiben deshalb 0. Fehler stehen im iLO-Protokoll – Tab „ProLiant Info“ → IML → "
@@ -277,14 +278,20 @@ class PciePanel(QWidget):
                 "the AER counters here therefore stay 0. Errors are in the iLO log – tab “ProLiant Info” → IML → "
                 "“Analyze PCIe errors”.")
         elif not aer_devices:
-            text += self.text(" AER ist nicht aktiv (Firmware/Kernel) – Fehler werden dann nur im iLO-Protokoll sichtbar.",
-                              " AER is not active (firmware/kernel) – errors are then only visible in the iLO log.")
+            if self._is_proliant:
+                text += self.text(
+                    " AER ist nicht aktiv (Firmware/Kernel) – Fehler werden dann nur im iLO-Protokoll sichtbar.",
+                    " AER is not active (firmware/kernel) – errors are then only visible in the iLO log.")
+            else:
+                text += self.text(
+                    " Auf dieser Plattform sind keine AER-Zähler verfügbar.",
+                    " AER counters are not available on this platform.")
         if self._baseline is not None and self._monitor_started:
             new = sum(sum(v.values()) for v in self._delta.values())
             text += self.text(f" Überwachung seit {self._monitor_started:%H:%M:%S}: {new} neue Fehler.",
                               f" Monitoring since {self._monitor_started:%H:%M:%S}: {new} new errors.")
         status = STATUS_FAILED if failed else STATUS_WARNING if warned else STATUS_PASSED
-        if status == STATUS_PASSED and self._firmware_first:
+        if status == STATUS_PASSED and self._firmware_first and self._is_proliant:
             status = STATUS_INFO
         return status, text
 

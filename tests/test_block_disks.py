@@ -86,7 +86,8 @@ def test_smart_regressions_and_lines():
 
 
 def test_disk_runner_accepts_only_sd_devices():
-    runner = FioDiskFullReadRunner(TestParameters(0), ["/dev/sda", "/dev/sdab"], ioengine="libaio")
+    runner = FioDiskFullReadRunner(TestParameters(0), ["/dev/sda", "/dev/sdab"], ioengine="libaio",
+                                   device_sizes={"/dev/sda": 1048576, "/dev/sdab": 1048576})
     try:
         job = "\n".join(runner._job_lines())
         assert "rw=read" in job and "/dev/sda" in job and "disk_full_read" in job

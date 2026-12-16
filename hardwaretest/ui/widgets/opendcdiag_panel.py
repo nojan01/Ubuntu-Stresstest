@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 
 from hardwaretest.core.system_info import cpu_sockets
 from hardwaretest.core.test_runner import TestParameters
-from hardwaretest.tests.opendcdiag import OpenDcDiagRunner, default_opendcdiag_path, runs_as_root
+from hardwaretest.tests.opendcdiag import OpenDcDiagRunner, default_opendcdiag_path
 from hardwaretest.ui.i18n import language_manager
 from hardwaretest.ui.utils import (
     build_mcelog_command,
@@ -56,8 +56,6 @@ class OpenDcDiagPanel(QWidget):
         self.info_label.setWordWrap(True)
         if os.geteuid() == 0:
             root_text = ""
-        elif runs_as_root(default_binary):
-            root_text = "Läuft per sudo als root (ohne Passwort, siehe /etc/sudoers.d/hardwaretest-opendcdiag)."
         else:
             root_text = "Ohne root werden Tests mit MSR-Zugriff und Intel In-Field Scan übersprungen."
         self.root_label = QLabel(root_text)

@@ -2,6 +2,40 @@
 
 PySide6-Anwendung zum Starten von Hardware-Stresstests für **PCs, Workstations und Server**. Nutzt bewährte Werkzeuge: `stress-ng`, `Prime95 (mprime)`, `OpenDCDiag`, `fio`. Zielplattformen sind **Ubuntu 24.04 und 26.04 (amd64)** sowie **AlmaLinux/RHEL/Rocky 9 und 10 (x86_64, RPM)**. Andere Distributionen werden nicht zugesichert. Optionale HPE-Smart-Array-Funktionen sind ausdrücklich als **HPE-spezifisch** gekennzeichnet und für normale PCs nicht erforderlich.
 
+### Neu in 0.3.26
+
+[Downloads und SHA-256-Prüfsummen für 0.3.26](https://github.com/nojan01/Ubuntu-Stresstest/releases/tag/v0.3.26)
+
+- Der RAM-Test übergibt das gesamte Speicherbudget an stress-ng. Der Fülltest
+  reserviert den Speicherzugriff vor der Swap-Änderung. Der Gesamttest prüft
+  nach dem Schritt, ob alle vorher aktiven Swap-Einträge wieder verfügbar sind.
+- Die vollständigen Lesetests prüfen auch den letzten Teilblock. Die Ergebnisse
+  enthalten nur dann eine Erfolgsmeldung, wenn alle erwarteten Bytes gelesen wurden.
+- Leere NVMe- und OpenDCDiag-Messungen können keinen Test mehr bestehen.
+  Begleitmonitoring allein zählt im Gesamttest nicht als bestandene Prüfung.
+- RAM-, CUDA- und Vulkan-Helfer prüfen vor dem Start von Kindprozessen, ob
+  weitere Threads laufen. Ein DCGM-Abbruch lässt fremde GPU-Aufträge in Ruhe.
+- Laufwerkslisten werden im Hintergrund geladen. Abbrüche werden im Bericht
+  ausgewiesen und gleichzeitige Einzelberichte erhalten eigene Dateinamen.
+
+- Der fio-Dateitest nutzt einen privaten Unterordner im gewählten Zielordner.
+  Bei Schreiblast ist die Dauer eine Mindestdauer. Der letzte CRC32C-Prüfzyklus läuft zu Ende.
+- **Der destruktive Test löscht alle Daten auf den bestätigten Laufwerken.**
+  Er benötigt Seriennummer oder WWN, die Gerätegeneration des Kernels und exklusiven
+  Zugriff. Er schreibt und vergleicht direkt über dieselben geöffneten Geräte.
+  Die I/O-Tiefe ist auf 16 begrenzt. Die Leseprüfungen verwenden weiterhin fio.
+- OpenDCDiag läuft im Einzeltab mit Benutzerrechten. Der Gesamttest kann die
+  mitgelieferte Variante nach Anmeldung über die Root-Sitzung ausführen.
+  Beim Upgrade ersetzt das Paket die frühere pauschale sudo-Regel. Lokal
+  geänderte sudoers-Dateien bei einem Konfigurationskonflikt separat prüfen.
+- Der Installer lädt Prime95 30.8 Build 17 und jless 0.9.0 nur mit vorgegebenen
+  SHA-256-Werten aus einer vertrauenswürdigen Quelle herunter. Über die
+  Umgebungsvariablen PRIME95_SHA256 und JLESS_SHA256 an den Installer übergeben.
+  Ohne Prüfsumme entfällt der jeweilige Download.
+- Die [Autoinstall-Anleitung](docs/DEPLOYMENT.md) beschreibt den erforderlichen
+  installationsspezifischen Passwort-Hash. Das ISO installiert automatisch und
+  überschreibt den Zieldatenträger.
+
 ### Neu in 0.3.25
 
 - Der PCIe-Hinweis auf Firmware-First und iLO erscheint nur auf erkannten
@@ -105,7 +139,7 @@ und `README.md.gz` im separat bereitgestellten Intel-Paket Version 693.
 ### Neu in 0.3.8
 
 - **ProLiant Info** erscheint nur noch auf HPE ProLiant/Synergy (DMI); auf anderen Rechnern ist der Tab ausgeblendet. Der RAID-Button der Disk-Tabs blendet ihn bei Bedarf ein (z. B. MegaRAID).
-- **Gesamttest:** neuer Teiltest **„RAM-Fülltest (gesamter freier Speicher)“** (Dauer, Reserve). Aktiver Swap wird vor dem Schritt über die Root-Sitzung des Gesamttests deaktiviert (`swapoff -a`) und nach dem Gesamttest wieder aktiviert; ist das Abschalten unsicher (zu viel belegter Swap), wird der Schritt übersprungen.
+- **Gesamttest:** neuer Teiltest **„RAM-Fülltest (gesamter freier Speicher)“** (Dauer, Reserve). Aktiver Swap wird vor dem Schritt über die Root-Sitzung des Gesamttests deaktiviert (`swapoff -a`) und nach dem Füllschritt wieder aktiviert. Ist das Abschalten unsicher (zu viel belegter Swap), wird der Schritt übersprungen.
 - Root-Sitzung: `swapoff -a` und `swapon` sind in der Befehlsliste freigegeben (nötig für den RAM-Fülltest im Gesamttest).
 
 ### Neu in 0.3.7
@@ -488,7 +522,7 @@ Mitgeliefertes OpenDCDiag: Apache License 2.0, siehe `vendor/opendcdiag/LICENSE`
 
 ### Variante A – Debian-Paket (empfohlen)
 
-Für die Installation wird nur die Datei `hardwaretest_0.2.52_amd64.deb` benötigt.
+Für die Installation wird nur die Datei `hardwaretest_0.3.26_amd64.deb` benötigt.
 
 1. Die DEB-Datei herunterladen.
 2. Im Dateimanager doppelt anklicken und im Paketinstallationsprogramm
@@ -517,7 +551,7 @@ Ein zusätzliches Installationsskript gehört nicht zur DEB-Auslieferung.
 
 ```bash
 sudo dnf install -y epel-release          # stress-ng, btop, fastfetch liegen in EPEL
-sudo dnf install -y ./hardwaretest-0.3.7-1.x86_64.rpm
+sudo dnf install -y ./hardwaretest-0.3.26-1.x86_64.rpm
 ```
 
 dnf installiert die nativen Abhängigkeiten automatisch. Die sudoers-Regeln
@@ -532,8 +566,8 @@ Das AppImage enthält ebenfalls Python, PySide6 und alle Python-Module. Es kann
 ohne Installation einer Python-Laufzeit gestartet werden:
 
 ```bash
-chmod +x Hardwaretest-0.2.52-x86_64.AppImage
-./Hardwaretest-0.2.51-x86_64.AppImage
+chmod +x Hardwaretest-0.3.26-x86_64.AppImage
+./Hardwaretest-0.3.26-x86_64.AppImage
 ```
 
 Native Diagnoseprogramme müssen auf der jeweiligen Distribution weiterhin über
@@ -545,7 +579,7 @@ deren Paketverwaltung installiert werden. Das AppImage wird mit
 #### 1. Zip entpacken nach `/opt/hardwaretest`
 
 ```bash
-sudo unzip Hardwaretest-v0.2.31.zip -d /opt/hardwaretest
+sudo unzip Hardwaretest-v0.3.26.zip -d /opt/hardwaretest
 ```
 
 ### 2. In das Verzeichnis wechseln

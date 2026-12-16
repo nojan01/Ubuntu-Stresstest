@@ -9,11 +9,11 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication
 
-from hardwaretest.core.system_info import SystemInfo  # noqa: E402
-from hardwaretest.core.test_runner import TestResult  # noqa: E402
-from hardwaretest.ui.widgets.test_panel import TestPanel  # noqa: E402
+from hardwaretest.core.system_info import SystemInfo
+from hardwaretest.core.test_runner import TestResult
+from hardwaretest.ui.widgets.test_panel import TestPanel
 
 
 @pytest.fixture(autouse=True)
@@ -42,7 +42,8 @@ class _FakeRunner:
     def get_result(self):
         return self._result
 
-    def stop(self):
+    def stop(self, aborted=False):
+        self.aborted = aborted
         self.stopped = True
         self._running = False
 
@@ -71,6 +72,7 @@ def test_stress_panel_report_on_manual_stop(tmp_path):
     panel = TestPanel(title="stress-ng", system_info_provider=_system_info)
     panel.runner = _FakeRunner(TestResult(passed=True, errors=[], duration_actual=3.0, exit_code=None))
     panel.stop_test()
+    assert panel.runner.aborted
     files = list((tmp_path / "Downloads").glob("hwtest-stress-ng-*.html"))
     assert len(files) == 1 and "ABGEBROCHEN" in files[0].read_text(encoding="utf-8")
 

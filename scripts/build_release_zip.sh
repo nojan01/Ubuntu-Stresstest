@@ -13,7 +13,7 @@
 #    bash scripts/build_release_zip.sh
 #
 #  Voraussetzungen:
-#    sudo apt install -y zip
+#    sudo apt install -y zip unzip
 # =============================================================================
 set -euo pipefail
 
@@ -48,7 +48,7 @@ info "Ziel:    $OUTPUT"
 # ── Prime95-Binary pruefen (optional, aber empfohlen) ────────────────────────
 if [[ ! -f vendor/prime95/mprime ]]; then
     warn "vendor/prime95/mprime fehlt – das ZIP wird ohne gebuendeltes Prime95 erstellt."
-    warn "Der Installer laedt mprime dann zur Laufzeit nach."
+    warn "Der Installer lädt mprime nur mit vorgegebener PRIME95_SHA256-Prüfsumme nach."
 fi
 if [[ ! -f vendor/opendcdiag/opendcdiag ]]; then
     warn "vendor/opendcdiag fehlt – erst scripts/build_opendcdiag.sh ausfuehren, sonst fehlt OpenDCDiag im ZIP."
@@ -69,12 +69,15 @@ INCLUDE=(
     vendor
     README.md
     INSTALL.md
+    LICENSE
+    requirements-build.txt
     pyproject.toml
     .gitignore
 )
 PRESENT=()
 for path in "${INCLUDE[@]}"; do
-    [[ -e "$path" ]] && PRESENT+=("$path")
+    [[ -e "$path" ]] || fail "Fehlender ZIP-Inhalt: $path"
+    PRESENT+=("$path")
 done
 
 # ── ZIP erstellen (Caches, venv, Laufzeitdateien ausschliessen) ──────────────
@@ -92,5 +95,6 @@ zip -r -q "$OUTPUT" "${PRESENT[@]}" \
        'vendor/prime95/*.hwbackup'
 
 SIZE="$(du -h "$OUTPUT" | cut -f1)"
+unzip -tq "$OUTPUT" >/dev/null
 COUNT="$(unzip -l "$OUTPUT" | tail -1 | awk '{print $2}')"
 ok "Erstellt: $OUTPUT ($SIZE, $COUNT Dateien)"

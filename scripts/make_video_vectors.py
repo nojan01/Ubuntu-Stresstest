@@ -1,4 +1,6 @@
-import subprocess,json,hashlib
+import subprocess
+import json
+import hashlib
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]/'assets/video-codec'
 meta={}

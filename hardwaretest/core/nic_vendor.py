@@ -351,7 +351,7 @@ def _clean_env() -> dict[str, str]:
 
 
 def _execute(step: VendorStep, path: str, run: RunCommand, timeout: int) -> None:
-    command = [path] + step.command[1:]
+    command = [path, *step.command[1:]]
     # nvmupdate64e sucht nvmupdate.cfg im Arbeitsverzeichnis -> aus dem Installationsordner starten
     # (Symlink/Wrapper unter /usr/local/sbin auflösen).
     cwd = None
@@ -359,7 +359,7 @@ def _execute(step: VendorStep, path: str, run: RunCommand, timeout: int) -> None
         real = os.path.realpath(path)
         if os.path.isfile(os.path.join(os.path.dirname(real), "nvmupdate.cfg")):
             cwd = os.path.dirname(real)
-            command = [real] + step.command[1:]
+            command = [real, *step.command[1:]]
     try:
         completed = run(command, check=False, capture_output=True, text=True, timeout=timeout, env=_clean_env(),
                         cwd=cwd)

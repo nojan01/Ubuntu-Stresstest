@@ -124,50 +124,42 @@ Ubuntu Server + XFCE4 + Hardwaretest installiert.
 ### Schritt 1: Voraussetzungen installieren
 
 ```bash
-sudo apt install -y p7zip-full xorriso wget
+sudo apt install -y zip unzip xorriso openssl grub-common python3
 ```
 
-### Schritt 2: Ubuntu Server ISO herunterladen
+### Schritt 2 – Ubuntu Server ISO herunterladen
+
+Das aktuelle amd64-Live-Server-ISO von [Ubuntu 24.04](https://releases.ubuntu.com/24.04/)
+herunterladen und die veröffentlichte Prüfsumme kontrollieren.
+
+### Schritt 3 – Zugang vorbereiten
+
+Die Vorlage in autoinstall/user-data setzt ein gesperrtes Passwort. Der Builder
+benötigt für jede Installation einen eigenen SHA-512-crypt-Hash für testuser.
+SSH-Passwortanmeldung und automatisches Desktop-Login sind deaktiviert.
+Für SSH einen öffentlichen Schlüssel unter autoinstall.ssh.authorized-keys
+in der Vorlage eintragen. Das Desktop-Login erfolgt an der Konsole oder per iLO.
+Eine optionale automatische Anmeldung lässt sich nach der Installation wie in
+Variante A einrichten.
+
+### Schritt 4 – ISO bauen
+
+**Achtung! Das erzeugte Medium partitioniert das Ziellaufwerk beim Booten automatisch.
+Nur an einem eigens dafür vorgesehenen Rechner einsetzen.** ISO und Hashdatei
+vertraulich behandeln. Das ISO enthält den Passwort-Hash und benötigt für die
+Paketinstallation eine Netzwerkverbindung.
 
 ```bash
-wget https://releases.ubuntu.com/24.04/ubuntu-24.04-live-server-amd64.iso
+umask 077
+hash=$(mktemp)
+openssl passwd -6 > "$hash" &&
+    bash scripts/build_autoinstall_iso.sh ubuntu-24.04*-live-server-amd64.iso "$hash"
+rm -f -- "$hash"
 ```
 
-### Schritt 3: Autoinstall-Konfiguration anpassen (optional)
-
-Die Konfiguration liegt unter `autoinstall/user-data`. Standardwerte:
-
-| Einstellung | Wert |
-|---|---|
-| **Hostname** | `hardwaretest` |
-| **Benutzer** | `testuser` |
-| **Passwort** | `hardwaretest` |
-| **Tastatur** | Deutsch (de) |
-| **Netzwerk** | DHCP auf allen NICs |
-| **Desktop** | XFCE4 + LightDM |
-| **Auto-Login** | Ja (testuser) |
-| **SSH** | Aktiviert |
-
-Passwort ändern (optional):
-```bash
-# Neuen Hash generieren
-openssl passwd -6 MeinNeuesPasswort
-# Hash in autoinstall/user-data bei "password:" eintragen
-```
-
-### Schritt 4: ISO bauen
-
-```bash
-sudo bash scripts/build_autoinstall_iso.sh ubuntu-24.04-live-server-amd64.iso
-```
-
-Das Script:
-1. Entpackt die Ubuntu Server ISO
-2. Bettet die Autoinstall-Konfiguration ein
-3. Bettet das Hardwaretest-ZIP ein
-4. Erstellt ein BIOS+UEFI-bootfähiges ISO (~2.6 GB)
-
-Ausgabe: `hardwaretest-autoinstall.iso`
+Der Builder erzeugt das Installations-ZIP aus dem aktuellen Quellbaum und
+übernimmt die Boot-Konfiguration der Original-ISO. Ein bestehendes
+hardwaretest-autoinstall.iso muss vor einem neuen Build umbenannt werden.
 
 ### Schritt 5: ISO in iLO mounten
 

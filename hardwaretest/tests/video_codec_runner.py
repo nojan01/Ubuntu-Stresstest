@@ -61,9 +61,7 @@ class VideoCodecRunner(BaseTestRunner):
                 cmd = [sys.executable,'--video-codec-worker']
         else:
             cmd = [sys.executable,str(script)]
-        return cmd + ['--gpus',','.join(gpu.uuid for gpu in self.gpus),'--codec',self.codec,
-                      '--mode',self.mode,'--seconds',str(self.params.duration_seconds),
-                      '--streams',str(self.streams),'--vectors',str(resource_path('assets','video-codec'))]
+        return [*cmd, '--gpus', ','.join(gpu.uuid for gpu in self.gpus), '--codec', self.codec, '--mode', self.mode, '--seconds', str(self.params.duration_seconds), '--streams', str(self.streams), '--vectors', str(resource_path('assets', 'video-codec'))]
 
     def _check_line_for_errors(self, line):
         try:

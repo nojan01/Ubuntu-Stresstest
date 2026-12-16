@@ -101,6 +101,8 @@ class _DcgmStartWorker(QThread):
             self.failed.emit(str(exc))
         else:
             self.completed.emit()
+            # PR_SET_PDEATHSIG is bound to this thread.
+            self.runner.wait_finished()
 
 
 class _DcgmStopWorker(QThread):

@@ -46,12 +46,9 @@ cp "$REPO_DIR/LICENSE" "$PKG_ROOT/usr/share/doc/$PKG_NAME/copyright"
 cp "$REPO_DIR/assets/hardwaretest.svg" \
     "$PKG_ROOT/usr/share/icons/hicolor/scalable/apps/hardwaretest.svg"
 
-# OpenDCDiag braucht root für MSR-Zugriff und Intel In-Field Scan. Mitglieder der
-# Gruppe sudo dürfen nur diese beiden Programme ohne Passwort als root starten.
-ODCD_DIR="$INSTALL_DIR/_internal/vendor/opendcdiag"
-cat > "$PKG_ROOT/etc/sudoers.d/hardwaretest-opendcdiag" <<SUDOERS
-# Hardwaretest: OpenDCDiag ohne Passwortabfrage als root (MSR, In-Field Scan)
-%sudo ALL=(root) NOPASSWD: $ODCD_DIR/opendcdiag, $ODCD_DIR/opendcdiag-generic
+# Upgrade: alte pauschale NOPASSWD-Regel durch eine inaktive Datei ersetzen.
+cat > "$PKG_ROOT/etc/sudoers.d/hardwaretest-opendcdiag" <<'SUDOERS'
+# OpenDCDiag uses the authenticated test-plan broker.
 SUDOERS
 chmod 0440 "$PKG_ROOT/etc/sudoers.d/hardwaretest-opendcdiag"
 if command -v visudo >/dev/null 2>&1; then
@@ -154,7 +151,7 @@ rm -f "$OUTPUT"
 dpkg-deb --root-owner-group --build -Zxz "$PKG_ROOT" "$OUTPUT" >/dev/null
 
 if dpkg-deb --ctrl-tarfile "$OUTPUT" | tar -xOf - ./control \
-    | grep '^Depends:' | grep -Eq 'python3|venv|pip'; then
+    | grep '^Depends:' | grep -E 'python3|venv|pip' >/dev/null; then
     echo "FEHLER: Unerwartete Python-Laufzeitabhängigkeit im Paket." >&2
     exit 1
 fi

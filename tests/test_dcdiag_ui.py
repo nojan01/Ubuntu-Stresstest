@@ -220,7 +220,7 @@ class _OtherPanel(QWidget):
     def __init__(self, *args, **kwargs):
         super().__init__()
 
-    def stop_test(self):
+    def stop_test(self, *, safety=False):
         pass
 
     _stop_io_test = stop_test

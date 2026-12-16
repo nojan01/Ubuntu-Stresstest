@@ -101,8 +101,10 @@ def test_kernel_messages_filters_and_falls_back_to_root(monkeypatch):
     log = ("[ 1.0] usb 1-1: new device\n"
            "[ 2.0] pcieport 0000:40:01.1: AER: Corrected error received: 0000:41:00.0\n"
            "[ 3.0] pci 0000:41:00.0: PCIe Bus Error: severity=Corrected, type=Physical Layer\n")
-    denied = lambda *a, **k: subprocess.CompletedProcess(a, 1, "", "permission denied")
-    root = lambda cmd, **k: subprocess.CompletedProcess(cmd, 0, log, "")
+    def denied(*a, **k):
+        return subprocess.CompletedProcess(a, 1, "", "permission denied")
+    def root(cmd, **k):
+        return subprocess.CompletedProcess(cmd, 0, log, "")
     lines, source = pcie.kernel_messages(denied, root)
     assert len(lines) == 2 and source.startswith("journalctl")
     assert pcie.kernel_messages(denied, None) == ([], "")
@@ -124,7 +126,7 @@ def panel(monkeypatch, sysfs):
 
 
 def test_panel_rates_devices_and_overall(panel):
-    widget, root, slots = panel
+    widget, _root, _slots = panel
     by_address = {d.address: d for d in widget._devices}
     assert widget.findings(by_address["0000:41:00.0"])[0] == STATUS_PASSED
     assert widget.findings(by_address["0000:42:00.0"])[0] == STATUS_WARNING

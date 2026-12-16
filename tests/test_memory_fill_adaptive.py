@@ -43,7 +43,7 @@ def test_data_line_test_ok_and_reports_bit():
     assert "MISMATCH bei Offset 16" in errs[0] and "Datenbit(s) 2" in errs[0]
 
 
-@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+@pytest.mark.worker_process
 @pytest.mark.parametrize("workers", [1, 3])
 def test_moving_inversion_passes_and_finds_flip(workers):
     chunks = _chunks(4)
@@ -60,7 +60,7 @@ def test_moving_inversion_passes_and_finds_flip(workers):
     mfs._free_chunks(chunks)
 
 
-@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+@pytest.mark.worker_process
 @pytest.mark.parametrize("workers", [1, 3])
 def test_dropped_chunks_are_skipped_without_false_errors(workers):
     chunks = _chunks(4)

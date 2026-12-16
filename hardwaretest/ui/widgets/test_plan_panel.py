@@ -126,7 +126,7 @@ class TestPlanPanel(QWidget):
         self.ram_fill_check.setToolTip(
             "Zyklischer Fülltest wie im Tab „RAM-Fuelltest“: belegt den gesamten freien Speicher "
             "abzüglich Reserve. Aktiver Swap wird vor dem Schritt deaktiviert (Root) und nach dem "
-            "Gesamttest wieder aktiviert."
+            "RAM-Fülltest wieder aktiviert."
         )
         self.ram_fill_duration = self._seconds_spin(300)
         self.ram_fill_reserve = QSpinBox()
@@ -462,7 +462,7 @@ class TestPlanPanel(QWidget):
                 language_manager.tr("Swap wird deaktiviert"),
                 language_manager.tr(
                     "Für den RAM-Fülltest wird der Swap vor dem Schritt deaktiviert (swapoff, Root) "
-                    "und nach dem Gesamttest wieder aktiviert. Fortfahren?"
+                    "und nach dem RAM-Fülltest wieder aktiviert. Fortfahren?"
                 ),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Cancel,

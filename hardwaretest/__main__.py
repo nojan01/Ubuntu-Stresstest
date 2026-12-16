@@ -33,6 +33,12 @@ def _portable_self_check() -> int:
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["--fio-file-worker"]:
+        from hardwaretest.tests.fio_file import main as file_main
+        return file_main(sys.argv[2:])
+    if sys.argv[1:2] == ["--disk-write-worker"]:
+        from hardwaretest.tests.disk_write import main as disk_main
+        return disk_main(sys.argv[2:])
     if sys.argv[1:2] == ["--video-codec-worker"]:
         from hardwaretest.tests.video_codec_script import main as video_main
         return video_main(sys.argv[2:])

@@ -223,7 +223,7 @@ def test_background_gpu_sampling_selects_direct_binary_never_pkexec_wrapper(monk
     paths={'/opt/gputaskman-qt6/collector/gputaskman-collector','/opt/gputaskman/gputaskman'}
     monkeypatch.setattr(Path,'is_file',lambda self:str(self) in paths)
     monkeypatch.setattr(session_log.os,'access',lambda *args:True)
-    monkeypatch.setattr(session_log.shutil,'which',lambda name:pytest.fail('must not use an elevation wrapper'))
+    monkeypatch.setattr('shutil.which',lambda name:pytest.fail('must not use an elevation wrapper'))
     assert session_log._gpu_sampler_binary()=='/opt/gputaskman-qt6/collector/gputaskman-collector'
     paths.remove('/opt/gputaskman-qt6/collector/gputaskman-collector')
     assert session_log._gpu_sampler_binary()=='/opt/gputaskman/gputaskman'
@@ -236,7 +236,8 @@ def test_qt_background_sampler_once_for_all_gpus_no_auth_and_stable_id(tmp_path)
     import copy
     from unittest.mock import patch
     tool=tmp_path/'gputaskman-collector'
-    tool.write_text('#!/bin/sh\nexit 0\n');tool.chmod(0o755)
+    tool.write_text('#!/bin/sh\nexit 0\n')
+    tool.chmod(0o755)
     written=[]
     sampler=session_log._GpuSampler(lambda source,text,important=False:written.append(text),str(tool))
     first=copy.deepcopy(_NVIDIA)
@@ -266,7 +267,7 @@ def test_manual_log_button_starts_only_the_log(monkeypatch):
     from hardwaretest.core import session_log
     from hardwaretest.ui.widgets.monitoring_panel import MonitoringPanel
 
-    app = QApplication.instance() or QApplication([])
+    _app = QApplication.instance() or QApplication([])
     starts = []
     monkeypatch.setattr(session_log, "active", lambda: bool(starts))
     monkeypatch.setattr(session_log, "start", lambda: starts.append(True))

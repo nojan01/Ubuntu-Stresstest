@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import contextlib
 from collections import deque
-import errno
+import math
+from dataclasses import asdict
+from hardwaretest.core.paths import self_command_for_user, self_command_for_root
+from hardwaretest.tests.disk_write import BlockDevice, validate_targets
 import functools
 import os
 import subprocess
@@ -160,8 +163,8 @@ def _device_busy_by_exclusive_open(dev: str) -> bool:
     flags = os.O_RDONLY | getattr(os, "O_EXCL", 0)
     try:
         fd = os.open(dev, flags)
-    except OSError as exc:
-        return exc.errno == errno.EBUSY
+    except OSError:
+        return True
     else:
         os.close(fd)
     return False
@@ -247,7 +250,7 @@ def _job_tokens(lines: Sequence[str]) -> List[str]:
 
 
 class FioRunner(BaseTestRunner):
-    """Dateibasierter fio-Test mit optionaler Datenverifikation.
+    """Dateibasierter fio-Test mit Datenverifikation.
 
     Schreib-Workloads (write, randwrite, randrw) verifizieren die
     geschriebenen Daten automatisch mit CRC32C.
@@ -264,7 +267,6 @@ class FioRunner(BaseTestRunner):
         num_jobs: int,
         direct: bool = True,
         ioengine: Optional[str] = None,
-        verify: bool = True,
         log_fn=None,
     ) -> None:
         super().__init__(params, log_fn=log_fn)
@@ -277,10 +279,11 @@ class FioRunner(BaseTestRunner):
         self.direct = direct
         self.ioengine = ioengine or _best_ioengine()
         # Verify nur bei Workloads die schreiben
-        self._has_writes = self.rw in ("write", "randwrite", "randrw", "readwrite", "rw")
-        self.verify = verify and self._has_writes
+        self._has_writes = self.rw in ("write", "randwrite", "randrw")
+        self.verify = self._has_writes
+        self._verified = False
         # Verifizierende Jobs duerfen sich nicht ueberschreiben: disjunkte Bereiche
-        # innerhalb der Gesamtgroesse (size_mb bleibt die belegte Gesamtmenge).
+        # in eigenen Dateien innerhalb der Gesamtgroesse (size_mb bleibt die belegte Gesamtmenge).
         if self.verify and self.num_jobs > 1:
             self.num_jobs = min(self.num_jobs, self.size_mb)
             self.job_size_mb = max(1, self.size_mb // self.num_jobs)
@@ -296,62 +299,56 @@ class FioRunner(BaseTestRunner):
         """Grobe obere Schranke fuer die Verify-Phase (konservativ 20 MB/s)."""
         if not self.verify:
             return 0.0
-        return max(30.0, self.total_size_mb / 20.0)
+        return max(30.0, self.total_size_mb / 10.0)
 
     @property
     def watchdog_slack_seconds(self) -> float:  # type: ignore[override]
-        # fio begrenzt sich per --runtime selbst; der Watchdog ist nur Notbremse
+        # Ein kompletter Schreib- und Lesezyklus darf die Mindestdauer überziehen
         # und darf fio nicht kurz vor Abschluss oder waehrend des Verify beenden.
         duration = max(0, self.params.duration_seconds)
         return max(60.0, 0.25 * duration) + self.estimated_verify_seconds()
 
     def build_command(self) -> List[str]:
-        duration = self.params.duration_seconds
+        if self.ioengine not in {"libaio", "io_uring", "psync", "sync"}:
+            raise TestExecutionError("Ungültige fio-Engine")
+        if self.rw not in {"read", "randread", "write", "randwrite", "randrw"}:
+            raise TestExecutionError("Ungültiger fio-Modus")
+        size = self.job_size_mb * 1024**2
+        block = math.gcd(size, _block_bytes(self.block_size))
+        self._verified = False
         cmd = [
-            "fio",
-            "--name=hardwaretest",
-            f"--filename={self.filename}",
-            f"--size={self.job_size_mb}M",
-            f"--rw={self.rw}",
-            f"--bs={self.block_size}",
-            f"--runtime={duration}",
-            "--time_based=1",
-            f"--ioengine={self.ioengine}",
-            f"--iodepth={self.io_depth}",
-            f"--numjobs={self.num_jobs}",
-            "--direct=1" if self.direct else "--direct=0",
-            "--group_reporting",
-            "--eta=always",
-            "--unlink=1",
-            "--create_on_open=1",
+            *self_command_for_user(), "--fio-file-worker", str(Path(self.filename).absolute()),
+            str(self.params.duration_seconds), str(self.num_jobs), str(size), self.rw,
+            "--name=hardwaretest", f"--size={self.job_size_mb}M", f"--rw={self.rw}",
+            f"--bs={block}", f"--ioengine={self.ioengine}", f"--iodepth={self.io_depth}",
+            f"--numjobs={self.num_jobs}", f"--direct={int(self.direct)}", "--eta=never",
         ]
         if self.verify:
-            if self.num_jobs > 1:
-                cmd.append(f"--offset_increment={self.job_size_mb}M")
-            cmd += [
-                "--verify=crc32c",
-                "--do_verify=1",
-                "--verify_fatal=1",
-            ]
+            cmd.extend(["--verify=crc32c", "--do_verify=1", "--verify_fatal=1",
+                        "--verify_state_save=0", "--output-format=json"])
+        else:
+            cmd.extend(["--filename=payload", "--time_based=1",
+                        f"--runtime={self.params.duration_seconds}", "--group_reporting"])
         return cmd
 
     def _submit_to_broker(self, cmd: List[str]) -> str:
-        """CLI-Optionen in geprüfte Broker-Tokens umsetzen (kein freies ``fio``)."""
-        name = "hardwaretest"
-        flags: List[str] = []
-        options: List[str] = []
-        for arg in cmd[1:]:
-            if arg.startswith("--name="):
-                name = arg[len("--name="):]
-            elif arg == "--group_reporting":
-                options.append("group_reporting=1")
-            elif arg.startswith("--eta="):
-                flags.append(arg)
-            elif arg.startswith("--") and "=" in arg:
-                options.append(arg[2:])
-            else:
-                raise TestExecutionError(f"fio-Option nicht über die Root-Sitzung erlaubt: {arg}")
-        return self.root_broker.submit_fio_job([*flags, f"@{name}", *options])
+        raise TestExecutionError("Dateitests benötigen keine Root-Sitzung")
+
+    def _check_line_for_errors(self, line: str) -> None:
+        if re.fullmatch(r"CRC32C: [1-9]\d* Byte verifiziert", line.strip()):
+            self._verified = True
+        super()._check_line_for_errors(line)
+
+    def _build_result(self) -> None:
+        if self.verify and not self._verified and not self._aborted:
+            self._remember_error("fio: kein bestätigter CRC32C-Durchlauf")
+        super()._build_result()
+
+
+def _block_bytes(value: str) -> int:
+    if not re.fullmatch(r"(?:[1-9]\d{0,3})[km]", value):
+        raise TestExecutionError("Ungültige Blockgröße")
+    return int(value[:-1]) * (1024 if value[-1] == "k" else 1024**2)
 
 
 class _FioJobFileRunner(BaseTestRunner):
@@ -388,6 +385,11 @@ class _FioJobFileRunner(BaseTestRunner):
             self._command_prefix = list(self._privilege_prefix)
 
     def build_command(self) -> List[str]:
+        _block_bytes(self.block_size)
+        if self.ioengine not in {"libaio", "io_uring", "psync", "sync"} or type(self.io_depth) is not int:
+            raise TestExecutionError("Ungültige fio-Parameter")
+        if len(set(self.devices)) != len(self.devices):
+            raise TestExecutionError("Doppelte Datenträger")
         if self.root_broker is not None:
             # Die Root-Sitzung schreibt die Jobdatei selbst aus geprüften Tokens.
             return ["fio", *self._extra_fio_args(), _BROKER_JOB_PLACEHOLDER]
@@ -470,6 +472,9 @@ class _FioJobFileRunner(BaseTestRunner):
             self._log(f"Test beendet – Ergebnis: {self._result.status_text}")
         self._cleanup_job_file()
 
+    def _cleanup_after_output(self) -> None:
+        self._cleanup_job_file()
+
     def _cleanup_job_file(self) -> None:
         if self._job_file:
             with contextlib.suppress(OSError):
@@ -534,63 +539,6 @@ class _FioJobFileRunner(BaseTestRunner):
         self._start_time = None
 
 
-class FioDeviceSweepRunner(_FioJobFileRunner):
-    """Runs a read-only fio job across multiple block devices in parallel.
-
-    Liest alle Bloecke jedes Geraets vollstaendig und prueft auf
-    I/O-Fehler.  Bei HPE ProLiant mit SmartArray RAID werden so
-    defekte Sektoren und Parity-Fehler erkannt.
-    """
-
-    _eta_progress = True
-
-    def __init__(
-        self,
-        params: TestParameters,
-        devices: List[str],
-        block_size: str,
-        io_depth: int,
-        log_fn=None,
-        use_pkexec: bool = False,
-        ioengine: Optional[str] = None,
-    ) -> None:
-        if not devices:
-            raise TestExecutionError("Keine Datenträger ausgewählt")
-        self.devices = [str(Path(dev).expanduser()) for dev in devices]
-        self.block_size = block_size or "1m"
-        self.io_depth = max(1, io_depth)
-        super().__init__(params, log_fn=log_fn, use_pkexec=use_pkexec, ioengine=ioengine)
-
-    def _job_lines(self) -> List[str]:
-        lines = [
-            "[global]",
-            "rw=read",
-            f"bs={self.block_size}",
-            "direct=1",
-            f"ioengine={self.ioengine}",
-            f"iodepth={self.io_depth}",
-            "group_reporting=1",
-            "time_based=0",
-            "size=100%",
-            # Continue on error: zaehlt I/O-Fehler statt abzubrechen
-            # damit alle Bloecke gelesen werden und ein vollstaendiger
-            # Fehlerbericht entsteht (wichtig bei RAID-Rebuilds)
-            "continue_on_error=read",
-            "error_dump=1",
-        ]
-        for idx, dev in enumerate(self.devices):
-            name = Path(dev).name or f"dev{idx}"
-            lines.extend(
-                [
-                    "",
-                    f"[{name}]",
-                    f"filename={dev}",
-                    "numjobs=1",
-                ]
-            )
-        return lines
-
-
 class FioNvmeReadBenchmarkRunner(_FioJobFileRunner):
     """Timed, read-only fio benchmark for one NVMe namespace.
 
@@ -615,6 +563,8 @@ class FioNvmeReadBenchmarkRunner(_FioJobFileRunner):
         if not raw_devices:
             raise TestExecutionError("Keine NVMe-Laufwerke ausgewählt")
         self.devices = [str(Path(item).expanduser()) for item in raw_devices]
+        if any(not re.fullmatch(r"/dev/nvme[0-9]+n[0-9]+", d) for d in self.devices):
+            raise TestExecutionError("Ungültiges NVMe-Gerät")
         self.device = self.devices[0]
         self.rw = rw
         self.block_size = block_size or "1m"
@@ -626,6 +576,7 @@ class FioNvmeReadBenchmarkRunner(_FioJobFileRunner):
         lines = [
             "[global]",
             f"rw={self.rw}",
+            "allow_file_create=0",
             f"bs={self.block_size}",
             "direct=1",
             f"ioengine={self.ioengine}",
@@ -633,7 +584,7 @@ class FioNvmeReadBenchmarkRunner(_FioJobFileRunner):
             "numjobs=1",
             "group_reporting=0",
             "time_based=1",
-            f"runtime={max(1, self.params.duration_seconds)}",
+            f"runtime={max(1, int(self.params.duration_seconds))}",
             "size=100%",
             "continue_on_error=read",
             "error_dump=1",
@@ -648,8 +599,9 @@ class FioNvmeReadBenchmarkRunner(_FioJobFileRunner):
 
     def build_command(self) -> List[str]:
         """Request JSON through fio's CLI for fio 3.x compatibility."""
+        self.output_lines.clear()
         command = super().build_command()
-        return [*command[:-1], "--output-format=json", command[-1]]
+        return [*command[:-1], "--readonly", "--output-format=json", command[-1]]
 
     def _stream_output(self) -> None:
         if not self._process or not self._process.stdout:
@@ -686,20 +638,39 @@ class FioNvmeReadBenchmarkRunner(_FioJobFileRunner):
         """Return one benchmark result per selected namespace."""
         try:
             payload = json.loads("\n".join(self.output_lines))
-            summaries: list[dict[str, float | str]] = []
-            for index, job in enumerate(payload["jobs"]):
-                read = job["read"]
-                device = self.devices[index] if index < len(self.devices) else str(job.get("jobname", "NVMe"))
-                summaries.append({
-                    "device": device,
-                    "throughput_mib_s": float(read.get("bw_bytes", 0)) / (1024 * 1024),
-                    "iops": float(read.get("iops", 0)),
-                    "latency_ms": float(read.get("lat_ns", {}).get("mean", 0)) / 1_000_000,
-                    "total_ios": float(read.get("total_ios", 0)),
-                })
+            jobs = _read_jobs(payload)
+            summaries = []
+            if len(jobs) != len(self.devices):
+                return []
+            for index, device in enumerate(self.devices, 1):
+                read = jobs[f"nvme_read_benchmark_{index}_{Path(device).name}"]
+                metrics = {
+                    "throughput_mib_s": float(read["bw_bytes"]) / 1024**2,
+                    "iops": float(read["iops"]),
+                    "latency_ms": float(read["lat_ns"]["mean"]) / 1_000_000,
+                    "total_ios": float(read["total_ios"]),
+                }
+                if any(not math.isfinite(n) or n <= 0 for n in metrics.values()):
+                    return []
+                summaries.append({"device": device, **metrics})
             return summaries
-        except (IndexError, KeyError, TypeError, ValueError, json.JSONDecodeError):
+        except (KeyError, TypeError, ValueError, OverflowError):
             return []
+
+    def _build_result(self) -> None:
+        if not self._aborted and not self.device_summaries():
+            self._remember_error("fio: fehlende oder ungültige NVMe-Messwerte")
+        super()._build_result()
+
+
+def _read_jobs(payload):
+    reads = {}
+    for job in payload["jobs"]:
+        name = job["jobname"]
+        if name in reads or job["error"] or job.get("total_err", 0) or job["read"].get("short_ios", 0):
+            raise ValueError(f"fio: fehlerhafter oder doppelter Job {name}")
+        reads[name] = job["read"]
+    return reads
 
 
 class FioNvmeFullReadRunner(_FioJobFileRunner):
@@ -725,6 +696,7 @@ class FioNvmeFullReadRunner(_FioJobFileRunner):
         use_pkexec: bool = False,
         ioengine: Optional[str] = None,
         total_bytes: int = 0,
+        device_sizes: Optional[dict[str, int]] = None,
     ) -> None:
         raw_devices = [device] if isinstance(device, str) else list(device)
         if not raw_devices:
@@ -737,7 +709,12 @@ class FioNvmeFullReadRunner(_FioJobFileRunner):
         self.block_size = block_size or "1m"
         self.io_depth = max(1, io_depth)
         self._reported_progress = 0.0
-        self._total_bytes = max(0, total_bytes)
+        self.device_sizes = dict(device_sizes or {})
+        if total_bytes and len(self.devices) == 1:
+            self.device_sizes.setdefault(self.device, total_bytes)
+        self._total_bytes = total_bytes or sum(self.device_sizes.values())
+        self.expected: dict[str, int] = {}
+        self.measured: dict[str, int] = {}
         self._current_group = 0
         self._bytes_by_group: dict[int, int] = {}
         super().__init__(params, log_fn=log_fn, use_pkexec=use_pkexec, ioengine=ioengine)
@@ -748,9 +725,9 @@ class FioNvmeFullReadRunner(_FioJobFileRunner):
         return [
             *command[:-1],
             "--readonly",
-            "--eta=always",
-            "--eta-interval=1000",
+            "--eta=never",
             "--status-interval=1",
+            "--output-format=json",
             command[-1],
         ]
 
@@ -787,48 +764,88 @@ class FioNvmeFullReadRunner(_FioJobFileRunner):
             value = max(0.0, min(100.0, float(match.group(1)))) / 100.0
             self._reported_progress = max(self._reported_progress, value)
 
+    def start(self) -> None:
+        self.measured.clear()
+        for device in self.devices:
+            if device not in self.device_sizes:
+                path = Path("/sys/class/block") / Path(device).name / "size"
+                self.device_sizes[device] = int(path.read_text()) * 512
+            size = self.device_sizes[device]
+            if type(size) is not int or size <= 0 or size % 512:
+                raise TestExecutionError(f"Ungültige Gerätegröße: {device}")
+        self._total_bytes = sum(self.device_sizes[d] for d in self.devices)
+        self._reported_progress = 0.0
+        self.output_lines.clear()
+        super().start()
+
     def _stream_output(self) -> None:
         if not self._process or not self._process.stdout:
             return
+        buffer = []
         for line in self._process.stdout:
-            # fio updates its ETA line with carriage returns.  Periodic status
-            # reports add newlines, so both forms can arrive in one chunk.
-            self._record_progress(line)
-            for fragment in line.replace("\r", "\n").splitlines():
-                stripped = fragment.rstrip()
-                if stripped and not self._handle_auth_marker(stripped):
-                    self.output_lines.append(stripped)
-                    self._log(stripped)
-                    self._check_line_for_errors(stripped)
+            if self._handle_auth_marker(line):
+                continue
+            if line.startswith("{"):
+                self.measured.clear()
+                buffer = [line]
+            elif buffer:
+                buffer.append(line)
+            else:
+                self._record_progress(line)
+                self.output_lines.append(line.rstrip())
+                self._log(line.rstrip())
+                self._check_line_for_errors(line)
+                continue
+            if len(buffer) > 4096 * max(1, len(self.devices)):
+                raise ValueError("fio: zu große JSON-Ausgabe")
+            if line.startswith("}") or (len(buffer) == 1 and line.rstrip().endswith("}")):
+                jobs = _read_jobs(json.loads("".join(buffer)))
+                buffer.clear()
+                self.measured = {name: row["io_bytes"] for name, row in jobs.items()}
+                if self._total_bytes:
+                    self._reported_progress = min(0.999, sum(self.measured.values()) / self._total_bytes)
         self._process.wait()
         self._finalize_result()
         if self._result and self._result.passed:
             self._reported_progress = 1.0
         self._cleanup_job_file()
 
+    def _build_result(self) -> None:
+        if not self._aborted and (not self.expected or self.measured != self.expected):
+            self._remember_error(f"fio: unvollständiger Lesetest, Ist/Soll (Byte): {self.measured} / {self.expected}")
+        super()._build_result()
+
     def _job_lines(self) -> List[str]:
         lines = [
-            "[global]",
-            "rw=read",
-            "allow_file_create=0",
-            f"bs={self.block_size}",
-            "direct=1",
-            f"ioengine={self.ioengine}",
-            f"iodepth={self.io_depth}",
-            "numjobs=1",
-            "group_reporting=0",
-            "time_based=0",
-            "size=100%",
-            "continue_on_error=read",
-            "error_dump=1",
+            "[global]", "rw=read", "allow_file_create=0", "direct=1",
+            f"ioengine={self.ioengine}", f"iodepth={self.io_depth}", "numjobs=1",
+            "group_reporting=0", "time_based=0", "continue_on_error=read", "error_dump=1",
         ]
-        for index, device in enumerate(self.devices):
-            lines.extend([
-                "",
-                f"[{self.job_prefix}_{index + 1}_{Path(device).name}]",
-                f"filename={device}",
-            ])
+        self.expected.clear()
+        block = _block_bytes(self.block_size)
+        for index, device in enumerate(self.devices, 1):
+            name = f"{self.job_prefix}_{index}_{Path(device).name}"
+            size = self.device_sizes.get(device)
+            if type(size) is not int or size <= 0 or size % 512:
+                raise TestExecutionError(f"Gerätegröße unbekannt: {device}")
+            tail = size % block
+            if size > tail:
+                self.expected[name] = size - tail
+                lines.extend(["", f"[{name}]", f"filename={device}", f"bs={block}", f"size={size - tail}"])
+            if tail:
+                self.expected[name + "_tail"] = tail
+                lines.extend(["", f"[{name}_tail]", f"filename={device}", f"offset={size - tail}",
+                              f"bs={tail}", f"size={tail}"])
         return lines
+
+
+class FioDeviceSweepRunner(FioNvmeFullReadRunner):
+    device_pattern = r"/dev/(?:sd[a-z]+|nvme[0-9]+n[0-9]+|[vh]d[a-z]+|mmcblk[0-9]+)"
+    job_prefix = "disk_read"
+    wrong_device_error = "Ungültiges Blockgerät"
+
+    def __init__(self, params, devices, *args, **kwargs):
+        super().__init__(params, devices, *args, **kwargs)
 
 
 class FioDiskFullReadRunner(FioNvmeFullReadRunner):
@@ -851,12 +868,7 @@ def _fio_size_to_bytes(value: float, unit: str) -> int:
 
 
 class FioDestructiveRunner(_FioJobFileRunner):
-    """Writes and verifies patterns across block devices (destructive).
-
-    Schreibt Daten mit CRC32C-Checksumme und liest sie zur Verifikation
-    zurueck.  Optimiert fuer HPE ProLiant Server mit grossen RAID-Arrays
-    (grosser verify_backlog fuer viele GB pro Disk).
-    """
+    """Run direct writes and byte comparisons on exclusively held descriptors."""
 
     _eta_progress = True
 
@@ -867,6 +879,7 @@ class FioDestructiveRunner(_FioJobFileRunner):
         block_size: str,
         io_depth: int,
         passes: int = 1,
+        confirmed: Optional[Sequence[BlockDevice]] = None,
         log_fn=None,
         use_pkexec: bool = False,
         ioengine: Optional[str] = None,
@@ -874,45 +887,18 @@ class FioDestructiveRunner(_FioJobFileRunner):
         if not devices:
             raise TestExecutionError("Keine Datenträger ausgewählt")
         self.devices = [str(Path(dev).expanduser()) for dev in devices]
-        # Sicherheitsnetz: keine eingehaengten Devices destruktiv beschreiben
-        _check_devices_not_mounted(self.devices)
-        self.block_size = block_size or "1m"
-        self.io_depth = max(1, io_depth)
-        self.passes = max(1, passes)
+        if not confirmed or [dev.path for dev in confirmed] != self.devices:
+            raise TestExecutionError("Geräteidentität nicht bestätigt")
+        validate_targets(confirmed, confirmed)
+        self.confirmed = tuple(confirmed)
+        self.block_size = block_size
+        self.io_depth = io_depth
+        self.passes = passes
         super().__init__(params, log_fn=log_fn, use_pkexec=use_pkexec, ioengine=ioengine)
 
-    def _job_lines(self) -> List[str]:
-        lines = [
-            "[global]",
-            "rw=write",
-            f"bs={self.block_size}",
-            "direct=1",
-            f"ioengine={self.ioengine}",
-            f"iodepth={self.io_depth}",
-            "group_reporting=1",
-            "time_based=0",
-            # CRC32C ist schnell und zuverlaessig fuer Datenintegritaet
-            "verify=crc32c",
-            "do_verify=1",
-            "verify_fatal=1",
-            "verify_dump=1",
-            # Grosser Backlog fuer HPE RAID-Arrays (8x 1.2TB SAS etc.)
-            # 16384 Bloecke = bei 1MB Blockgroesse ca. 16GB im Backlog
-            "verify_backlog=16384",
-            "verify_backlog_batch=4096",
-            f"loops={self.passes}",
-            "size=100%",
-            "numjobs=1",
-            "sync=0",
-        ]
-        for idx, dev in enumerate(self.devices):
-            name = Path(dev).name or f"dev{idx}"
-            lines.extend(
-                [
-                    "",
-                    f"[{name}]",
-                    f"filename={dev}",
-                    "numjobs=1",
-                ]
-            )
-        return lines
+    def build_command(self) -> List[str]:
+        if self.root_broker:
+            raise TestExecutionError("Schreibtest erfordert eine eigene Autorisierung")
+        return [*self._privilege_prefix, *self_command_for_root(), "--disk-write-worker",
+                json.dumps([asdict(d) for d in self.confirmed]), str(_block_bytes(self.block_size)),
+                str(self.io_depth), str(self.passes)]

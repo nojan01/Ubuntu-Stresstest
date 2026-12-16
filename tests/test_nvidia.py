@@ -420,29 +420,14 @@ def test_dcgm_stop_sends_sigint_before_terminate():
     assert runner._process.signals == [signal.SIGINT]
 
 
-def test_dcgm_abort_cleans_leftovers_and_restarts_dcgm(monkeypatch):
-    from hardwaretest.tests import nvidia_runner
-
-    monkeypatch.setattr(nvidia_runner.privilege, "wrap", lambda cmd, reason="": list(cmd))
-    monkeypatch.setattr(nvidia_runner.shutil, "which", lambda name: "/usr/bin/" + name)
+def test_dcgm_abort_leaves_unattributed_processes_and_service_alone(monkeypatch):
     runner = DcgmDiagnosticRunner(TestParameters(0), [0], 2, language="de")
-    scans = iter([[3666, 3384], []])
-    runner._find_leftovers = lambda: next(scans)
-    runner._sleep = lambda _s: None
+    runner._find_leftovers = lambda: [3666, 3384]
     runner.leftover_wait_seconds = 0
-    calls = []
-
-    def fake_run(cmd, **_kwargs):
-        calls.append(cmd)
-        return subprocess.CompletedProcess(cmd, 2 if cmd[0] == "sh" else 0, "", "")
-
-    runner._run_privileged = fake_run
-    lines = runner._cleanup_leftovers()
-    assert calls[0][:2] == ["sh", "-c"] and calls[0][-2:] == ["3666", "3384"]
-    assert calls[1] == ["systemctl", "restart", "nvidia-dcgm"]
-    assert "Prozesse mit SIGKILL beendet." in lines
-    assert "DCGM-Dienst neu gestartet." in lines
-    assert lines[-1] == "Danach keine DCGM-Testprozesse mehr aktiv."
+    def forbidden(*args, **kwargs):
+        raise AssertionError("no signals or service restarts")
+    monkeypatch.setattr(subprocess, "run", forbidden)
+    assert "3666, 3384" in runner._cleanup_leftovers()[0]
 
 
 def test_dcgm_abort_without_leftovers_does_nothing_privileged():

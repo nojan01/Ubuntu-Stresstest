@@ -13,6 +13,7 @@ import shlex
 import shutil
 import stat
 import tempfile
+import threading
 from pathlib import Path
 from typing import Optional
 
@@ -60,29 +61,51 @@ def missing_text(language: str = "de") -> str:
     return "Weder sudo noch pkexec gefunden; Administratoranmeldung nicht verfügbar."
 
 
+_helper_lock = threading.Lock()
+_helper_dir: tempfile.TemporaryDirectory | None = None
+
+
 def _runtime_dir() -> Path:
     runtime = os.environ.get("XDG_RUNTIME_DIR")
-    if runtime and os.path.isdir(runtime):
-        return Path(runtime)
-    return Path(tempfile.gettempdir())
+    if runtime:
+        path = Path(runtime)
+        info = path.lstat()
+        if not (path.is_absolute() and stat.S_ISDIR(info.st_mode)
+                and info.st_uid == os.getuid() and not info.st_mode & 0o077):
+            raise PermissionError("Unsicheres XDG_RUNTIME_DIR")
+        return path
+    info = Path("/tmp").lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or not info.st_mode & stat.S_ISVTX:
+        raise PermissionError("Kein sicheres Laufzeitverzeichnis")
+    return Path("/tmp")
 
 
 def askpass_path() -> Path:
-    """Schreibt (einmalig) das Askpass-Skript und liefert seinen Pfad.
-
-    ``SUDO_ASKPASS`` erlaubt nur einen Programmpfad ohne Argumente, daher ein
-    kleines Shell-Skript, das die App im Askpass-Modus startet.
-    """
-    path = _runtime_dir() / f"{_ASKPASS_NAME}-{os.getuid()}.sh"
+    """Create an exclusive helper inside a private per-process directory."""
+    global _helper_dir
+    parent = _runtime_dir()
     command = " ".join(shlex.quote(part) for part in self_command_for_user())
     content = f'#!/bin/sh\nexec {command} --askpass "$@"\n'
-    try:
-        if not path.exists() or path.read_text(encoding="utf-8") != content:
-            path.write_text(content, encoding="utf-8")
-        path.chmod(stat.S_IRWXU)
-    except OSError:
-        pass
-    return path
+    with _helper_lock:
+        if _helper_dir is None or Path(_helper_dir.name).parent != parent:
+            _helper_dir = tempfile.TemporaryDirectory(prefix=_ASKPASS_NAME + "-", dir=parent)
+        directory = Path(_helper_dir.name)
+        path = directory / "askpass.sh"
+        for item, kind in ((directory, stat.S_ISDIR), (path, stat.S_ISREG)):
+            try:
+                info = item.lstat()
+            except FileNotFoundError:
+                if item != path:
+                    raise
+                with path.open("x", encoding="utf-8") as handle:
+                    handle.write(content)
+                    os.fchmod(handle.fileno(), 0o700)
+                info = path.lstat()
+            if not kind(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+                raise PermissionError("Unsicherer Askpass-Helfer")
+        if path.read_text(encoding="utf-8") != content:
+            raise PermissionError("Askpass-Helfer verändert")
+        return path
 
 
 def ensure_askpass_env() -> None:

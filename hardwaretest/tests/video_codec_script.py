@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+import contextlib
 
 STOP = False
 
@@ -49,10 +50,8 @@ def terminate(proc):
             os.killpg(proc.pid, signal.SIGTERM)
             proc.wait(timeout=2)
         except (ProcessLookupError, subprocess.TimeoutExpired):
-            try:
+            with contextlib.suppress(ProcessLookupError):
                 os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
             proc.wait()
 
 
@@ -69,7 +68,8 @@ def invoke(args, env, timeout=90):
                 if time.monotonic() - started > timeout:
                     raise CommandError('Zeitlimit bei FFmpeg überschritten')
                 time.sleep(.05)
-            out.seek(0); err.seek(0)
+            out.seek(0)
+            err.seek(0)
             stdout = out.read(2 * 1024 * 1024).decode(errors='replace')
             stderr = err.read(128 * 1024).decode(errors='replace')
             if proc.returncode:
@@ -144,22 +144,26 @@ def stress(commands, seconds, streams, env, uuid):
     round_index = 0
     next_sample = started
     while time.monotonic() - started < seconds:
-        processes = []; files = []
+        processes = []
+        files = []
         selected = [commands[(round_index * streams + i) % len(commands)] for i in range(streams)]
         batch_end = min(started + seconds, time.monotonic() + 10)
-        try:
+        with contextlib.ExitStack() as handles:
             for i in range(streams):
-                out = tempfile.TemporaryFile(); err = tempfile.TemporaryFile()
+                out = handles.enter_context(tempfile.TemporaryFile())
+                err = handles.enter_context(tempfile.TemporaryFile())
                 files.append((out, err))
                 cmd = selected[i][2]
-                cmd = cmd + ['-progress','pipe:1','-stats_period','1']
+                cmd = [*cmd, '-progress', 'pipe:1', '-stats_period', '1']
                 processes.append(subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL,
                     stdout=out, stderr=err, start_new_session=True, preexec_fn=child_setup))
+                handles.callback(terminate, processes[-1])
             last_frames = [0] * streams
             last_change = [time.monotonic()] * streams
             while True:
-                if STOP: raise Cancelled()
-                for proc, (_, err) in zip(processes, files):
+                if STOP:
+                    raise Cancelled()
+                for proc, (_, err) in zip(processes, files, strict=True):
                     if proc.poll() is not None:
                         err.seek(0)
                         raise CommandError('Videostream unerwartet beendet: ' + err.read(12000).decode(errors='replace'))
@@ -189,9 +193,6 @@ def stress(commands, seconds, streams, env, uuid):
                          values=telemetry(uuid,env),streams=progress)
                     next_sample = time.monotonic()+5
                 time.sleep(.1)
-        finally:
-            for proc in processes: terminate(proc)
-            for out,err in files: out.close(); err.close()
         round_index += 1
         if started + seconds - time.monotonic() < 1:
             break
@@ -217,9 +218,12 @@ def main(argv=None):
     env['LC_ALL'] = 'C'
     ffmpeg = shutil.which('ffmpeg', path='/usr/bin:/bin')
     if not ffmpeg:
-        emit(event='result', status='unavailable', detail='FFmpeg fehlt'); return 2
+        emit(event='result', status='unavailable', detail='FFmpeg fehlt')
+        return 2
     base = [ffmpeg, '-hide_banner', '-nostdin', '-loglevel', 'error', '-xerror', '-y']
-    cases = 0; errors = 0; incomplete = 0
+    cases = 0
+    errors = 0
+    incomplete = 0
     try:
         manifest = json.loads((args.vectors/'manifest.json').read_text())
         codecs = list(manifest) if args.codec == 'all' else [args.codec]
@@ -234,11 +238,11 @@ def main(argv=None):
                 emit(event='gpu', gpu=uuid, values=before)
                 commands = []
                 for codec in codecs:
-                    info = manifest[codec]; ref = args.vectors/info['file']
+                    info = manifest[codec]
+                    ref = args.vectors/info['file']
                     if hashlib.sha256(ref.read_bytes()).hexdigest() != info['sha256']:
                         raise CommandError('Referenzvideo-Prüfsumme stimmt nicht')
-                    cpu, _ = invoke(base + ['-hwaccel','none','-i',str(ref),'-an','-pix_fmt','yuv420p',
-                                           '-vsync','0','-f','framemd5','-'], env)
+                    cpu, _ = invoke([*base, '-hwaccel', 'none', '-i', str(ref), '-an', '-pix_fmt', 'yuv420p', '-vsync', '0', '-f', 'framemd5', '-'], env)
                     expected = frame_hashes(cpu)
                     if len(expected) != info['frames']:
                         raise CommandError('Referenzvideo hat eine unerwartete Bildanzahl')
@@ -255,7 +259,7 @@ def main(argv=None):
                                                 ['-an','-pix_fmt','yuv420p','-vsync','0','-f','framemd5','-'], env)
                                 if frame_hashes(raw) != expected:
                                     raise CommandError('Decoder: Frame-Prüfsummen oder Bildanzahl weichen ab')
-                                command = base + ['-stream_loop','-1'] + inp + download + ['-an','-f','null','-']
+                                command = [*base, '-stream_loop', '-1', *inp, *download, '-an', '-f', 'null', '-']
                                 detail = f'{len(expected)} Bilder stimmen mit der Software-Referenz überein'
                             else:
                                 encoded = Path(temp)/(codec+'.mkv')
@@ -263,12 +267,11 @@ def main(argv=None):
                                 inp = ['-hwaccel','none','-i',str(ref),'-an']
                                 encode_base = base
                                 if vaapi:
-                                    encode_base = base + ['-vaapi_device', uuid]
+                                    encode_base = [*base, '-vaapi_device', uuid]
                                     enc = ['-vf', 'format=nv12,hwupload', '-c:v', codec+'_vaapi',
                                            '-b:v', '10M']
                                 invoke(encode_base + inp + enc + ['-frames:v',str(info['frames']),str(encoded)],env)
-                                raw, _ = invoke(base + ['-hwaccel','none','-i',str(encoded),'-an',
-                                                        '-pix_fmt','yuv420p','-f','framemd5','-'],env)
+                                raw, _ = invoke([*base, '-hwaccel', 'none', '-i', str(encoded), '-an', '-pix_fmt', 'yuv420p', '-f', 'framemd5', '-'],env)
                                 if len(frame_hashes(raw)) != len(expected):
                                     raise CommandError('Encoder: Bildanzahl weicht ab')
                                 _, log = invoke([ffmpeg,'-hide_banner','-nostdin','-loglevel','info','-xerror',
@@ -278,12 +281,14 @@ def main(argv=None):
                                 if score < .95:
                                     raise CommandError(f'Encoder: SSIM {score:.6f} unter Testgrenze 0.95 (kein eindeutiger Hardwaredefekt)')
                                 detail = f'{len(expected)} Bilder dekodierbar; SSIM={score:.6f} (Testgrenze 0.95)'
-                                command = encode_base + ['-stream_loop','-1'] + inp + enc + ['-f','null','-']
-                            cases += 1; commands.append((codec, direction, command))
+                                command = [*encode_base, '-stream_loop', '-1', *inp, *enc, '-f', 'null', '-']
+                            cases += 1
+                            commands.append((codec, direction, command))
                             emit(event='result', gpu=uuid, codec=codec, direction=direction, status='passed', detail=detail)
                         except CommandError as exc:
                             status = classify_error(str(exc))
-                            errors += status == 'error'; incomplete += status != 'error'
+                            errors += status == 'error'
+                            incomplete += status != 'error'
                             emit(event='result', gpu=uuid, codec=codec, direction=direction,status=status,detail=str(exc))
                 if args.seconds and commands:
                     try:
@@ -292,7 +297,8 @@ def main(argv=None):
                              detail=f'{args.seconds}s / {args.streams} Streams; Validierung erfolgte vor der Lastphase')
                     except CommandError as exc:
                         status = classify_error(str(exc))
-                        errors += status == 'error'; incomplete += status != 'error'
+                        errors += status == 'error'
+                        incomplete += status != 'error'
                         emit(event='result',gpu=uuid,direction='stress',status=status,detail=str(exc))
                 after = telemetry(uuid,env)
                 emit(event='gpu_end',gpu=uuid,values=after)
@@ -304,9 +310,11 @@ def main(argv=None):
              detail='Kein vollständiger Hardwaredefektnachweis; Telemetrie kann nicht verfügbar sein. Kein CPU-Fallback für GPU-Prüfungen.')
         return 1 if errors else (2 if incomplete or not cases else 0)
     except Cancelled:
-        emit(event='cancelled', status='cancelled'); return 130
+        emit(event='cancelled', status='cancelled')
+        return 130
     except (OSError, ValueError, KeyError, CommandError) as exc:
-        emit(event='result',status='error',detail=str(exc)); return 1
+        emit(event='result',status='error',detail=str(exc))
+        return 1
 
 
 if __name__ == '__main__':

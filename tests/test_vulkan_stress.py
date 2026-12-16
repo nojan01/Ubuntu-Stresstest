@@ -57,6 +57,7 @@ def test_error_lines_are_collected():
     assert runner._collected_errors == ["GPU 0: FEHLER: 3 Speicherfehler (Zyklus 4)"]
 
 
+@pytest.mark.worker_process
 def test_worker_reports_failure():
     with mock.patch.object(vulkan_stress_script, "run_gpu", return_value=2):
         assert vulkan_stress_script.main(["--gpus", "0", "--duration", "1"]) == 1

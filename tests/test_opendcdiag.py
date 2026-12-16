@@ -1,4 +1,3 @@
-import subprocess
 from pathlib import Path
 
 from hardwaretest.core import test_plan
@@ -130,7 +129,6 @@ def test_runner_evaluates_yaml_and_cleans_up(tmp_path):
     script.chmod(0o755)
     runner = OpenDcDiagRunner(TestParameters(5), binary_path=str(script))
     runner.check_ras = False
-    runner.use_sudo = False
     runner.start()
     tmp_dir = runner.yaml_path.parent  # _tmp_dir ist nach schnellem Ende evtl. schon None
     runner._process.wait(timeout=10)
@@ -156,25 +154,7 @@ def test_plan_step_is_optional_and_skipped_without_binary(monkeypatch, tmp_path)
     assert result.name == "OpenDCDiag – silent data errors per core"
 
 
-def test_runner_prefixes_sudo_only_when_allowed(monkeypatch, tmp_path):
-    from hardwaretest.tests import opendcdiag as mod
-
+def test_custom_binary_never_uses_cached_sudo():
     runner = OpenDcDiagRunner(TestParameters(5), binary_path="/x/opendcdiag")
-    runner._work_dir = str(tmp_path)
     assert runner.build_command()[0] == "/x/opendcdiag"
-    runner._sudo = True
-    assert runner.build_command()[:3] == ["sudo", "-n", "/x/opendcdiag"]
-
-    calls = []
-
-    def fake_run(cmd, **kwargs):
-        calls.append(cmd)
-        return subprocess.CompletedProcess(cmd, 1)
-
-    monkeypatch.setattr(mod.os, "geteuid", lambda: 1000)
-    monkeypatch.setattr(mod.shutil, "which", lambda name: "/usr/bin/sudo")
-    monkeypatch.setattr(mod.subprocess, "run", fake_run)
-    assert not mod.sudo_allowed("/x/opendcdiag")
-    assert calls == [["sudo", "-n", "/x/opendcdiag", "--version"]]
-    monkeypatch.setattr(mod.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0))
-    assert mod.runs_as_root("/x/opendcdiag")
+    assert not opendcdiag.bundled_binary(runner.binary_path)

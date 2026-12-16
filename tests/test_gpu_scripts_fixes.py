@@ -75,6 +75,7 @@ def test_summarize_never_passes_without_checked_memory(capsys):
     assert "ERGEBNIS: BESTANDEN" in capsys.readouterr().out
 
 
+@pytest.mark.worker_process
 def test_main_reports_inconclusive_when_nothing_testable(capsys):
     with mock.patch.object(vss, "worker_exit_code", return_value=vss.EXIT_INCONCLUSIVE):
         assert vss.main(["--gpus", "0", "--duration", "1"]) == vss.EXIT_INCONCLUSIVE
@@ -216,6 +217,7 @@ def test_cuda_clean_run_passes(capsys, reference):
     assert "FEHLER" not in capsys.readouterr().out
 
 
+@pytest.mark.worker_process
 def test_cuda_main_reports_inconclusive_for_environment_problem(capsys):
     with mock.patch.object(gss, "run_gpu", side_effect=gss.EnvironmentProblem("nichts testbar")):
         rc = gss.main(["--gpus", "0", "--duration", "1"])

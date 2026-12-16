@@ -5,12 +5,12 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
-from dataclasses import dataclass
+from hardwaretest.tests.disk_write import BlockDevice, scan_devices
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, ClassVar, List, Optional, Tuple
 
-from PySide6.QtCore import QProcess, QTimer, Qt, Signal
+from PySide6.QtCore import QProcess, QThread, QTimer, Qt, Signal
 from PySide6.QtWidgets import (
 	QComboBox,
 	QDialog,
@@ -46,7 +46,6 @@ from hardwaretest.tests.fio_runner import (
 	FioDestructiveRunner,
 	FioDeviceSweepRunner,
 	FioRunner,
-	_check_devices_not_mounted,
 )
 from hardwaretest.ui.utils import (
     launch_command_in_terminal,
@@ -86,33 +85,28 @@ def is_ram_backed(path: Path, mounts_file: str = "/proc/self/mounts") -> bool:
 	return mount_fstype(path, mounts_file) in RAM_BACKED_FSTYPES
 
 
-@dataclass
-class BlockDevice:
-	name: str
-	path: str
-	size_bytes: int
-	display_size: str
-	model: str
-	read_only: bool
-	removable: bool
-	busy: bool = False
-	serial: str = ""
-	wwn: str = ""
-
-
 SystemInfoProvider = Callable[[], SystemInfo]
 
 
-def _format_size(size_bytes: int) -> str:
-	if size_bytes <= 0:
-		return "unbekannt"
-	units = ["B", "KB", "MB", "GB", "TB", "PB"]
-	value = float(size_bytes)
-	idx = 0
-	while value >= 1024 and idx < len(units) - 1:
-		value /= 1024
-		idx += 1
-	return f"{value:.1f} {units[idx]}"
+class _DiskScan(QThread):
+	def __init__(self, parent, unmount=False):
+		super().__init__(parent)
+		self.unmount = unmount
+		self.devices = []
+		self.error = ""
+
+	def run(self):
+		try:
+			if self.unmount:
+				out = subprocess.run(
+					["/usr/bin/lsblk", "-J", "-o", "NAME,TYPE,MOUNTPOINTS"],
+					check=True, capture_output=True, text=True, timeout=10,
+				).stdout
+				self.devices = find_unmountable_disks(out)
+			else:
+				self.devices = scan_devices()
+		except Exception as exc:
+			self.error = str(exc)
 
 
 def _show_info_dialog(parent: QWidget, title: str, content: str) -> None:
@@ -171,26 +165,51 @@ def find_unmountable_disks(lsblk_json: str) -> List[Tuple[str, List[Tuple[str, s
 class DeviceSelectionMixin:
 	"""Shared helpers for panels that operate on block devices."""
 
-	LSBLK_TIMEOUT_SECONDS = 10
 	UNMOUNT_TIMEOUT_MS = 120000
 
 	def _init_device_selection(self) -> None:
 		self._devices: List[BlockDevice] = []
+		self._scan = None
 		self._unmount_process: Optional[QProcess] = None
 		self._unmount_queue: List[Tuple[str, str]] = []
 		self._unmount_errors: List[str] = []
 
 	def _refresh_device_list(self) -> None:
-		devices = self._scan_block_devices()
+		self._start_scan(unmount=False)
+
+	def _unmount_device_dialog(self) -> None:
+		self._start_scan(unmount=True)
+
+	def _start_scan(self, *, unmount: bool) -> None:
+		if self._scan is not None or self._unmount_process is not None:
+			return
+		self._scan = _DiskScan(self, unmount)
+		self._scan.finished.connect(self._scan_finished, Qt.ConnectionType.QueuedConnection)
+		self._set_unmount_controls_enabled(False)
+		self.device_list.setEnabled(False)
+		self._scan.start()
+
+	def _scan_finished(self):
+		worker, self._scan = self._scan, None
+		worker.deleteLater()
+		self.device_list.setEnabled(True)
+		self._set_unmount_controls_enabled(True)
+		if worker.error:
+			self._append_log(f"lsblk: {worker.error}")
+		if worker.unmount:
+			if not worker.error:
+				self._choose_unmount(worker.devices)
+			return
+		devices = worker.devices
 		self._devices = devices
 		self.device_list.blockSignals(True)
 		self.device_list.clear()
 		for dev in devices:
 			item = QListWidgetItem(self._format_device_entry(dev))
 			item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-			if dev.busy and self._block_busy_devices():
+			if not dev.writable and self._block_busy_devices():
 				item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEnabled)
-				item.setToolTip("Datenträger ist eingehängt, belegt oder Systemdatenträger. Zum Testen erst aushängen und neu scannen.")
+				item.setToolTip("Datenträger belegt, schreibgeschützt oder nicht eindeutig identifizierbar.")
 			item.setCheckState(Qt.CheckState.Checked if self._default_device_checked(dev) else Qt.CheckState.Unchecked)
 			self.device_list.addItem(item)
 		self.device_list.blockSignals(False)
@@ -199,35 +218,6 @@ class DeviceSelectionMixin:
 		else:
 			self.device_status.setText("Keine geeigneten Datenträger gefunden.")
 		self._update_device_controls_enabled()
-
-	def _scan_block_devices(self) -> List[BlockDevice]:
-		try:
-			result = subprocess.run(
-				["lsblk", "-J", "-b", "-o", "NAME,TYPE,SIZE,MODEL,RO,RM,SERIAL,WWN"],
-				check=True,
-				capture_output=True,
-				text=True,
-				timeout=self.LSBLK_TIMEOUT_SECONDS,
-			)
-		except FileNotFoundError:
-			self._append_log("lsblk nicht gefunden. Bitte util-linux installieren.")
-			return []
-		except subprocess.TimeoutExpired:
-			self._append_log("lsblk antwortet nicht (Zeitüberschreitung) – hängt ein Gerät?")
-			return []
-		except subprocess.CalledProcessError as exc:
-			stderr = (exc.stderr or "").strip()
-			self._append_log(f"lsblk fehlgeschlagen: {stderr or exc}")
-			return []
-		try:
-			data = json.loads(result.stdout or "{}")
-		except json.JSONDecodeError as exc:
-			self._append_log(f"lsblk Ausgabe unverständlich: {exc}")
-			return []
-		devices: List[BlockDevice] = []
-		for node in data.get("blockdevices", []) or []:
-			self._collect_block_devices(node, devices)
-		return devices
 
 	def _default_device_checked(self, dev: BlockDevice) -> bool:
 		return not (dev.busy and self._block_busy_devices())
@@ -238,32 +228,6 @@ class DeviceSelectionMixin:
 	def _is_item_selectable(self, item: QListWidgetItem) -> bool:
 		return bool(item.flags() & Qt.ItemFlag.ItemIsEnabled)
 
-	def _collect_block_devices(self, node: dict, devices: List[BlockDevice]) -> None:
-		node_type = (node.get("type") or "").lower()
-		name = node.get("name") or ""
-		if node_type == "disk" and name and not name.startswith(("loop", "ram", "sr")):
-			size_raw = node.get("size") or "0"
-			try:
-				size_bytes = int(size_raw)
-			except ValueError:
-				size_bytes = 0
-			devices.append(
-				BlockDevice(
-					name=name,
-					path=f"/dev/{name}",
-					size_bytes=size_bytes,
-					display_size=_format_size(size_bytes),
-					model=(node.get("model") or "").strip() or "unbekannt",
-					read_only=str(node.get("ro", "0")) == "1",
-					removable=str(node.get("rm", "0")) == "1",
-					busy=self._is_device_busy(f"/dev/{name}"),
-					serial=str(node.get("serial") or ""),
-					wwn=str(node.get("wwn") or ""),
-				)
-			)
-		for child in node.get("children", []) or []:
-			self._collect_block_devices(child, devices)
-
 	def _format_device_entry(self, dev: BlockDevice) -> str:
 		flags = []
 		if dev.read_only:
@@ -273,27 +237,9 @@ class DeviceSelectionMixin:
 		if dev.busy:
 			flags.append("belegt")
 		flag_text = f" ({', '.join(flags)})" if flags else ""
-		return f"{dev.path} – {dev.display_size} – {dev.model}{flag_text}"
+		return f"{dev.path} – {dev.display_size} – {dev.model} – SN {dev.serial or '-'} – WWN {dev.wwn or '-'}{flag_text}"
 
-	def _is_device_busy(self, path: str) -> bool:
-		try:
-			_check_devices_not_mounted([path])
-		except Exception:
-			return True
-		return False
-
-	def _unmount_device_dialog(self) -> None:
-		if getattr(self, "_unmount_process", None) is not None:
-			return
-		try:
-			out = subprocess.run(
-				["lsblk", "-J", "-o", "NAME,TYPE,MOUNTPOINTS"],
-				check=True, capture_output=True, text=True, timeout=self.LSBLK_TIMEOUT_SECONDS,
-			).stdout
-		except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
-			self._append_log(f"lsblk fehlgeschlagen: {exc}")
-			return
-		candidates = find_unmountable_disks(out)
+	def _choose_unmount(self, candidates) -> None:
 		if not candidates:
 			QMessageBox.information(
 				self, "Aushängen",
@@ -441,7 +387,7 @@ class FileDiskPanel(QWidget):
 		self.duration_seconds.setSuffix(" s")
 		self._set_default_duration(300)
 
-		default_path = Path.home() / "hardwaretest" / "fio-disk-test.dat"
+		default_path = Path.home()
 		self.file_path = QLineEdit(str(default_path))
 		self.file_path.setClearButtonEnabled(True)
 		self.choose_btn = QPushButton("Pfad wählen")
@@ -455,10 +401,10 @@ class FileDiskPanel(QWidget):
 		self.workload_box.setCurrentIndex(0)
 
 		self.block_size_box = QComboBox()
-		self.block_size_box.setEditable(True)
+		self.block_size_box.setEditable(False)
 		for size in self.BLOCK_SIZES:
 			self.block_size_box.addItem(size)
-		self.block_size_box.setEditText("128k")
+		self.block_size_box.setCurrentText("128k")
 
 		self.file_size_mb = QSpinBox()
 		self.file_size_mb.setRange(128, 8 * 1024 * 1024)
@@ -493,13 +439,13 @@ class FileDiskPanel(QWidget):
 		self.mce_btn = QPushButton("MCE-Logs")
 
 		safety_label = QLabel(
-			"fio erstellt/löscht ausschließlich die angegebene Datei. Bestehende Daten werden nicht verändert."
+			"fio nutzt einen privaten Unterordner. Schreibtests beenden nach der Mindestdauer noch den laufenden Prüfzyklus."
 		)
 		safety_label.setWordWrap(True)
 
 		form = QFormLayout()
 		form.addRow("Dauer", self._build_duration_widget())
-		form.addRow("Testdatei", self._build_path_widget())
+		form.addRow("Zielordner", self._build_path_widget())
 		form.addRow("Workload", self.workload_box)
 		form.addRow("Blockgröße", self.block_size_box)
 		form.addRow("Dateigröße", self.file_size_mb)
@@ -579,30 +525,19 @@ class FileDiskPanel(QWidget):
 			self._append_log("Bitte eine Dauer größer als 0 Sekunden auswählen.")
 			return
 		path = Path(self.file_path.text().strip() or "").expanduser()
-		if not path.name:
-			self._append_log("Bitte einen gültigen Dateipfad angeben.")
+		if not self.file_path.text().strip() or not path.is_dir():
+			self._append_log("Bitte einen vorhandenen Zielordner wählen.")
 			return
-		try:
-			path.parent.mkdir(parents=True, exist_ok=True)
-		except Exception as exc:  # pragma: no cover - filesystem env specific
-			self._append_log(f"Ordner konnte nicht erstellt werden: {exc}")
-			return
-		if path.exists() and not path.is_file():
-			self._append_log("Der angegebene Pfad ist keine Datei.")
-			return
-		if path.exists():
-			self._append_log("Die Testdatei existiert bereits; bitte einen neuen Dateinamen wählen.")
-			return
-		if is_ram_backed(path.parent):
+		if is_ram_backed(path):
 			self._append_log(language_manager.tr(
 				"Der Zielordner liegt im Arbeitsspeicher (Live-System: {fstype}). Der Test würde nur den RAM messen. "
 				"Bitte einen eingehängten Datenträger wählen, z. B. unter /media oder /mnt."
-			).format(fstype=mount_fstype(path.parent)))
+			).format(fstype=mount_fstype(path)))
 			return
 		size_mb = self.file_size_mb.value()
 		required_bytes = size_mb * 1024 * 1024
 		try:
-			free_bytes = shutil.disk_usage(str(path.parent)).free
+			free_bytes = shutil.disk_usage(str(path)).free
 		except FileNotFoundError:
 			self._append_log("Zielordner konnte nicht gelesen werden.")
 			return
@@ -644,7 +579,7 @@ class FileDiskPanel(QWidget):
 		self.result_label.setStyleSheet("")
 		self._started_at = datetime.now()
 		self._run_params = [
-			(language_manager.tr("Testdatei"), str(path)),
+			(language_manager.tr("Zielordner"), str(path)),
 			(language_manager.tr("Lastprofil"), self.workload_box.currentText()),
 			(language_manager.tr("Dateigröße"), f"{size_mb} MB"),
 			(language_manager.tr("Blockgröße"), block_size),
@@ -757,9 +692,9 @@ class FileDiskPanel(QWidget):
 		self.duration_seconds.setValue(secs)
 
 	def _choose_file_path(self) -> None:
-		selected, _ = QFileDialog.getSaveFileName(
+		selected = QFileDialog.getExistingDirectory(
 			self,
-			"Zieldatei für fio",
+			"Zielordner für fio",
 			self.file_path.text() or str(Path.home()),
 		)
 		if selected:
@@ -827,7 +762,7 @@ class DeviceDiskPanel(DeviceSelectionMixin, QWidget):
 		self.block_size_box = QComboBox()
 		for size in ["512k", "1m", "2m", "4m"]:
 			self.block_size_box.addItem(size)
-		self.block_size_box.setEditable(True)
+		self.block_size_box.setEditable(False)
 		self.block_size_box.setCurrentText("1m")
 
 		self.io_depth = QSpinBox()
@@ -940,6 +875,7 @@ class DeviceDiskPanel(DeviceSelectionMixin, QWidget):
 		self.runner = FioDeviceSweepRunner(
 			params,
 			devices=paths,
+			device_sizes={d.path: d.size_bytes for d in selected},
 			block_size=block_size,
 			io_depth=self.io_depth.value(),
 			log_fn=self._handle_runner_log,
@@ -1049,7 +985,7 @@ class DeviceDiskPanel(DeviceSelectionMixin, QWidget):
 			self.start_btn.setEnabled(False)
 			self.stop_btn.setEnabled(True)
 			return
-		has_selection = bool(self._selected_device_objects())
+		has_selection = self._scan is None and self._unmount_process is None and bool(self._selected_device_objects())
 		self.start_btn.setEnabled(has_selection)
 		self.stop_btn.setEnabled(False)
 
@@ -1160,11 +1096,11 @@ class DestructiveDiskPanel(DeviceSelectionMixin, QWidget):
 		self.block_size_box = QComboBox()
 		for size in ["512k", "1m", "2m", "4m"]:
 			self.block_size_box.addItem(size)
-		self.block_size_box.setEditable(True)
+		self.block_size_box.setEditable(False)
 		self.block_size_box.setCurrentText("1m")
 
 		self.io_depth = QSpinBox()
-		self.io_depth.setRange(1, 4096)
+		self.io_depth.setRange(1, 16)
 		self.io_depth.setValue(64)
 
 		self.passes_box = QSpinBox()
@@ -1301,10 +1237,11 @@ class DestructiveDiskPanel(DeviceSelectionMixin, QWidget):
 		confirm = QMessageBox(self)
 		confirm.setIcon(QMessageBox.Critical)
 		confirm.setWindowTitle(language_manager.tr("Wirklich überschreiben?"))
+		confirm.setTextFormat(Qt.TextFormat.PlainText)
 		confirm.setText(language_manager.tr(
 			"Alle Daten auf {count} Datenträger(n) gehen unwiderruflich verloren:\n{devices}\n\n"
 			"Wollen Sie das wirklich?"
-		).format(count=len(selected), devices="\n".join(dev.path for dev in selected)))
+		).format(count=len(selected), devices="\n".join(self._format_device_entry(dev) for dev in selected)))
 		confirm.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel)
 		confirm.setDefaultButton(QMessageBox.StandardButton.Cancel)
 		confirm.button(QMessageBox.StandardButton.Yes).setText(language_manager.tr("Ja, unwiderruflich überschreiben"))
@@ -1312,12 +1249,12 @@ class DestructiveDiskPanel(DeviceSelectionMixin, QWidget):
 			self._append_log("Destruktiver Test abgebrochen – zweite Bestätigung verweigert.")
 			return
 		try:
-			self._verify_selected_devices(selected)
 			paths = [dev.path for dev in selected]
 			params = TestParameters(duration_seconds=0)
 			self.runner = FioDestructiveRunner(
 				params,
 				devices=paths,
+				confirmed=selected,
 				block_size=block_size,
 				io_depth=self.io_depth.value(),
 				passes=self.passes_box.value(),
@@ -1344,17 +1281,6 @@ class DestructiveDiskPanel(DeviceSelectionMixin, QWidget):
 		self.result_label.setText("")
 		self.result_label.setStyleSheet("")
 		self.timer.start()
-
-	def _verify_selected_devices(self, selected: List[BlockDevice]) -> None:
-		fresh = {dev.path: dev for dev in self._scan_block_devices()}
-		for dev in selected:
-			current = fresh.get(dev.path)
-			if current is None:
-				raise RuntimeError(f"{dev.path} nicht mehr vorhanden.")
-			if current.busy:
-				raise RuntimeError(f"{dev.path} ist inzwischen belegt/eingehängt.")
-			if (dev.serial or dev.wwn) and (dev.serial, dev.wwn) != (current.serial, current.wwn):
-				raise RuntimeError(f"{dev.path} Identität hat sich geändert; bitte neu scannen.")
 
 	def stop_test(self) -> None:
 		if not self.runner:
@@ -1438,7 +1364,7 @@ class DestructiveDiskPanel(DeviceSelectionMixin, QWidget):
 			self.start_btn.setEnabled(False)
 			self.stop_btn.setEnabled(True)
 			return
-		has_selection = bool(self._selected_device_objects())
+		has_selection = self._scan is None and self._unmount_process is None and bool(self._selected_device_objects())
 		self.start_btn.setEnabled(has_selection)
 		self.stop_btn.setEnabled(False)
 
@@ -1461,7 +1387,7 @@ class DestructiveDiskPanel(DeviceSelectionMixin, QWidget):
 	) -> str:
 		lines = ["Ausgewählte Datenträger:"]
 		for dev in devices:
-			lines.append(f"  - {dev.path} ({dev.display_size}, {dev.model})")
+			lines.append(f"  - {self._format_device_entry(dev)}")
 		lines.extend(
 			[
 				"",

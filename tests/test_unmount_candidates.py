@@ -28,10 +28,10 @@ class Test_FindUnmountableDisks:
 def test_mount_fstype_prefers_longest_mountpoint(tmp_path):
 	mounts = tmp_path / "mounts"
 	mounts.write_text(
-	    "overlay / overlay rw 0 0\n"
-	    "tmpfs /tmp tmpfs rw 0 0\n"
-	    "/dev/sdb1 /media/user/HW\\040Test ext4 rw 0 0\n"
-	    "/dev/sda1 /mnt ext4 rw 0 0\n"
+		"overlay / overlay rw 0 0\n"
+		"tmpfs /tmp tmpfs rw 0 0\n"
+		"/dev/sdb1 /media/user/HW\\040Test ext4 rw 0 0\n"
+		"/dev/sda1 /mnt ext4 rw 0 0\n"
 	)
 	from hardwaretest.ui.widgets.disk_panel import is_ram_backed, mount_fstype
 	assert mount_fstype(Path("/tmp/x"), str(mounts)) == "tmpfs"

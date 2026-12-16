@@ -349,7 +349,7 @@ class PciePanel(QWidget):
         header = [self.text(de, en) for de, en in self.COLUMNS] + [self.text("Bewertung", "Assessment")]
         rows = []
         for device in devices:
-            dev_status, notes = self.findings(device)
+            _dev_status, notes = self.findings(device)
             new = self._delta.get(device.address, {})
             rows.append([device.address, device.slot, device.name, self.max_text(device), device.current_link.text(),
                          *["–" if device.aer.get(k) is None else device.aer[k] for k in pcie.AER_KINDS],

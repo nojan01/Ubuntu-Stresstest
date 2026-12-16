@@ -1,5 +1,26 @@
 # Hardwaretest – Installationsanleitung
 
+## Hinweise zu Version 0.3.26
+
+- Der fio-Dateitest nutzt einen privaten Unterordner im gewählten Zielordner.
+  Bei Schreiblast ist die Dauer eine Mindestdauer. Der letzte CRC32C-Prüfzyklus läuft zu Ende.
+- **Der destruktive Test löscht alle Daten auf den bestätigten Laufwerken.**
+  Er benötigt Seriennummer oder WWN, die Gerätegeneration des Kernels und exklusiven
+  Zugriff. Er schreibt und vergleicht direkt über dieselben geöffneten Geräte.
+  Die I/O-Tiefe ist auf 16 begrenzt. Die Leseprüfungen verwenden weiterhin fio.
+- OpenDCDiag läuft im Einzeltab mit Benutzerrechten. Der Gesamttest kann die
+  mitgelieferte Variante nach Anmeldung über die Root-Sitzung ausführen.
+  Beim Upgrade ersetzt das Paket die frühere pauschale sudo-Regel. Lokal
+  geänderte sudoers-Dateien bei einem Konfigurationskonflikt separat prüfen.
+- Der Installer lädt Prime95 30.8 Build 17 und jless 0.9.0 nur mit vorgegebenen
+  SHA-256-Werten aus einer vertrauenswürdigen Quelle herunter. Über die
+  Umgebungsvariablen PRIME95_SHA256 und JLESS_SHA256 an den Installer übergeben.
+  Ohne Prüfsumme entfällt der jeweilige Download.
+- Die [Autoinstall-Anleitung](docs/DEPLOYMENT.md) beschreibt den erforderlichen
+  installationsspezifischen Passwort-Hash. Das ISO installiert automatisch und
+  überschreibt den Zieldatenträger.
+
+
 Diese Anleitung beschreibt die Installation der **Hardwaretest GUI** auf
 Ubuntu/Debian-Derivaten. Die empfohlene Auslieferung ist eine einzelne DEB-Datei
 mit eingebettetem Python und PySide6. Die weiter unten beschriebene ZIP-Installation
@@ -18,15 +39,15 @@ ist eine ältere Alternative für den Quellcode.
 | Internetverbindung    | Nur für APT-Pakete erforderlich                     |
 | Plattenplatz          | ca. 250 MB für die App, zusätzlich Systemabhängigkeiten |
 
-> **Hinweis:** Die `mprime`-Binary (Prime95) ist im Zip enthalten und muss
-> **nicht** nachgeladen werden. Eine Internetverbindung ist nur nötig, falls
-> Systempakete (z. B. `stress-ng`, `fio`) noch fehlen.
+> Das Installations-ZIP kann Prime95 enthalten. Ohne mitgeliefertes mprime
+> und ohne vorgegebene Prüfsumme bleibt der Prime95-Test deaktiviert.
+> Für die Python-Pakete der ZIP-Installation ist Internetzugriff erforderlich.
 
 ---
 
 ## 2. Installation per .deb-Paket (empfohlen)
 
-1. `hardwaretest_0.2.25_amd64.deb` herunterladen.
+1. `hardwaretest_0.3.26_amd64.deb` herunterladen.
 2. Die Datei im Dateimanager doppelt anklicken.
 3. Im Paketinstallationsprogramm **Installieren** wählen und das
    Administratorkennwort eingeben.
@@ -57,7 +78,7 @@ sudo apt remove hardwaretest
 
 ```bash
 sudo mkdir -p /opt/hardwaretest
-sudo unzip Hardwaretest-v0.2.1.zip -d /opt/hardwaretest
+sudo unzip Hardwaretest-v0.3.26.zip -d /opt/hardwaretest
 ```
 
 ### Schritt 2 – In das Projektverzeichnis wechseln
@@ -77,7 +98,7 @@ Das Script führt **6 Schritte** aus und fragt vor jedem nach:
 | Schritt | Beschreibung                                                    |
 |---------|-----------------------------------------------------------------|
 | 1 / 6   | APT-Pflicht- und optionale Pakete prüfen / installieren         |
-| 2 / 6   | Prime95 (mprime) prüfen – verwendet die mitgelieferte Binary    |
+| 2 / 6   | Prime95 (mprime) prüfen, optional mit Prüfsumme nachladen    |
 | 3 / 6   | Python venv `.venv/` anlegen, PySide6 + Abhängigkeiten installieren |
 | 4 / 6   | CLI-Starter `/usr/local/bin/hardwaretest` einrichten            |
 | 5 / 6   | Desktop-Starter (`.desktop` + SVG-Icon + Desktop-Verknüpfung)   |
@@ -111,10 +132,12 @@ Nach erfolgreicher Installation:
 ## 4. Inhalt des Installations-Zips
 
 ```
-Hardwaretest-v0.2.1.zip
+Hardwaretest-v0.3.26.zip
 ├── INSTALL.md                       ← diese Anleitung
 ├── README.md                        ← Feature-Übersicht
 ├── pyproject.toml                   ← Python-Projektdefinition
+├── LICENSE
+├── requirements-build.txt
 ├── .gitignore
 ├── assets/
 │   └── hardwaretest.svg             ← Anwendungs-Icon

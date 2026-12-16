@@ -162,7 +162,7 @@ def test_cancelled_read_is_never_reported_as_passed(tmp_path, monkeypatch):
 def test_full_read_rejects_job_injection_and_enforces_readonly():
     with pytest.raises(TestExecutionError):
         FioNvmeFullReadRunner(TestParameters(0), "/dev/nvme0n1\nrw=write", ioengine="libaio")
-    runner = FioNvmeFullReadRunner(TestParameters(0), DRIVE.namespace_path, ioengine="libaio")
+    runner = FioNvmeFullReadRunner(TestParameters(0), DRIVE.namespace_path, ioengine="libaio", total_bytes=1048576)
     try:
         assert "--readonly" in runner.build_command()
         assert "allow_file_create=0" in runner._job_lines()
@@ -259,7 +259,8 @@ def test_ram_fill_step_disables_swap_and_restores_it_at_the_end(tmp_path, monkey
     monkeypatch.setattr(test_plan, "read_system_info", lambda: SimpleNamespace(
         swap_enabled=next(states, False), swap_used_bytes=0,
         available_memory_bytes=8 * 1024 ** 3, logical_cpu_cores=4))
-    monkeypatch.setattr(test_plan, "_active_swaps", lambda: ["/dev/sda2"])
+    snapshots = iter([{"/dev/sda2": -2}, {}, {"/dev/sda2": -2}])
+    monkeypatch.setattr(test_plan, "_swap_state", lambda: next(snapshots))
     monkeypatch.setattr(plan, "_privileged_run", lambda: _fake_run(calls))
     monkeypatch.setattr(plan, "_authorize_root", lambda: None)
     monkeypatch.setattr(plan, "_collect_system_info", lambda: [])
@@ -321,3 +322,24 @@ def test_dcgm_cancellation_during_preflight_is_reported_as_cancelled(tmp_path, m
     result = plan._run_process_step("dcgm", runner)
     assert result.status == "cancelled"
     assert not started
+
+
+def test_partial_swapoff_timeout_restores_only_missing_devices(tmp_path, monkeypatch):
+    plan = executor(tmp_path, nvme_enabled=False, ram_fill_enabled=True)
+    monkeypatch.setattr(test_plan, "read_system_info", lambda: SimpleNamespace(
+        swap_enabled=True, swap_used_bytes=0, available_memory_bytes=8 * 1024**3))
+    original = {"/swap.img": 17, "/dev/zram0": 100}
+    snapshots = iter([original, {"/dev/zram0": 100}, original])
+    monkeypatch.setattr(test_plan, "_swap_state", lambda: next(snapshots))
+    calls = []
+
+    def run(command, **_kwargs):
+        calls.append(command)
+        if command[0] == "swapoff":
+            raise TimeoutError("partial")
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(plan, "_privileged_run", lambda: run)
+    result = plan._run_ram_fill()
+    assert result.status == "failed"
+    assert calls == [["swapoff", "-a"], ["swapon", "-p", "17", "/swap.img"]]

@@ -44,7 +44,7 @@ class FakeRun:
     def __call__(self, command, **kwargs):
         self.calls.append(list(command))
         self.kwargs.append(kwargs)
-        key = " ".join([os.path.basename(command[0])] + list(command[1:]))
+        key = " ".join([os.path.basename(command[0]), *list(command[1:])])
         rc, out = self.outputs.get(key, (1, f"unknown command {key}"))
         return subprocess.CompletedProcess(command, rc, out if rc == 0 else "", "" if rc == 0 else out)
 

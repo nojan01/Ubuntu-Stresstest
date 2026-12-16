@@ -163,10 +163,9 @@ class StressNgRunner(BaseTestRunner):
             "--verify",
         ]
         if params.memory_bytes:
-            per_worker = max(1, params.memory_bytes // max(1, workers))
-            args += ["--vm-bytes", str(per_worker)]
+            # stress-ng divides this total among the VM instances.
+            args += ["--vm-bytes", str(params.memory_bytes)]
         args += [
-            "--vm-hang", "0",
             "--vm-keep",
         ]
         return args
@@ -206,8 +205,8 @@ class StressNgRunner(BaseTestRunner):
             "--vm-keep",
         ]
         if params.memory_bytes:
-            per_worker = max(1, params.memory_bytes // max(1, vm_workers))
-            args += ["--vm-bytes", str(per_worker)]
+            # stress-ng divides this total among the VM instances.
+            args += ["--vm-bytes", str(params.memory_bytes)]
         # Matrix fuer zusaetzliche Last
         args += ["--matrix", "1"]
         return args

@@ -18,8 +18,8 @@ Monitoring-HTML-Bericht; dessen Pfad erscheint im Gesamttestbericht.
 
 Im Tab **Gesamttest** werden die ausgewählten Teiltests nacheinander ausgeführt.
 **Durchläufe (gesamter Testplan)** wiederholt diesen Ablauf 1–10.000 Mal. Die
-Laufzeit ergibt sich aus den gewählten Teiltests und Wiederholungen; es gibt noch
-keine feste Endzeit. Beispielsweise dauern 24 Durchläufe mit je 30 Minuten CPU und
+optionale **Endzeit** verhindert den Start weiterer Schritte, sobald die Uhrzeit
+erreicht ist. Ein laufender Schritt darf noch fertig werden. Beispielsweise dauern 24 Durchläufe mit je 30 Minuten CPU und
 30 Minuten RAM mindestens einen Tag, zuzüglich weiterer Tests und Anmeldungen.
 „Bei erstem Fehler abbrechen“ beendet auch alle weiteren Wiederholungen. Ein
 vollständig ausgeführter, aber fehlerhafter Durchlauf zählt als vollständig, nicht
@@ -58,8 +58,15 @@ Neustart und keine Garantie für völlig unbeaufsichtigte Ausführung.
 
 Ein Lesetest prüft Lesbarkeit/I/O-Fehler, **nicht** die inhaltliche Richtigkeit von
 Dateien, Dateisystemstruktur oder alle intern versteckten NAND-Zellen. NVMe hinter
-USB-Bridges, die keine NVMe-Namespaces bereitstellen, benötigen den allgemeinen
-Laufwerkstest; SATA/SAS-/USB-Lesetests im Gesamttest sind noch offen.
+USB-Bridges können im Gesamttest über **SATA/SAS/USB – vollständiger Lesetest**
+geprüft werden, wenn sie als ganze sd-Laufwerke erscheinen. Beide Lesetests
+prüfen auch den letzten Teilblock und vergleichen die Bytezahlen je Auftrag.
+Bei fehlenden SMART-Daten entfällt bei SATA/SAS/USB der Vorher-Nachher-Vergleich.
+
+Der RAM-Fülltest reserviert den Rechner vor der Swap-Änderung exklusiv für diesen
+Schritt. Anschließend versucht er, die zuvor aktiven Swap-Einträge wiederherzustellen.
+Fehlgeschlagene Wiederherstellungen stehen im Bericht. Reine Begleitdaten zählen
+nicht als bestandener Test.
 
 ## Berichte und Sicherheit
 
@@ -93,5 +100,9 @@ against writes. Separate step/plan progress, compact TXT/HTML status counts and
 one CSV row per step/round. Failed early rounds cannot be hidden by later passes.
 Cancellation saves partial results. Background monitoring spans all rounds.
 Privileged steps may request authentication again, including stopping fio. No
-filesystem repairs, ZFS imports, automatic resume or fixed end time. Keep the app
+filesystem repairs, ZFS imports or automatic resume. An optional end time prevents
+new steps from starting and allows the current step to finish. The SATA/SAS/USB
+read step covers whole sd devices. Both read tests check the final partial block
+and compare the byte count for every job. The RAM fill step takes an exclusive
+lock before disabling swap and checks restoration after the step. Keep the app
 open, provide cooling/report storage, and avoid production/data-recovery workloads.

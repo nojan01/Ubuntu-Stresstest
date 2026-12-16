@@ -40,10 +40,8 @@ READY_MARKER = "@@HARDWARETEST-ROOT-READY@@"
 # andere (exec_prerun/exec_postrun, ioengine=exec, Ausgabepfade, ...) wird abgelehnt.
 FIO_JOB_KEYS = frozenset({
     "rw", "bs", "direct", "ioengine", "iodepth", "numjobs", "runtime", "time_based",
-    "size", "offset", "offset_increment", "group_reporting", "continue_on_error",
-    "error_dump", "filename", "allow_file_create", "verify", "do_verify", "verify_fatal",
-    "verify_dump", "verify_backlog", "verify_backlog_batch", "loops", "sync", "unlink",
-    "create_on_open", "name",
+    "size", "offset", "group_reporting", "continue_on_error",
+    "error_dump", "filename", "allow_file_create",
 })
 FIO_CLI_FLAGS = frozenset({
     "--readonly", "--eta=always", "--eta=never", "--eta=auto", "--eta-interval",
@@ -115,6 +113,7 @@ launch() {
   chmod 600 "$d/err" "$d/status"
   chown "$caller" "$d/out" "$d/err" "$d/status" 2>/dev/null
   jobs="$jobs $d"
+  case "$1:$2" in */dcgmi:diag) touch "$d/interrupt" ;; esac
   if command -v setsid >/dev/null 2>&1; then
     ( exec >"$d/out" 2>"$d/err" </dev/null; setsid "$@" & p=$!; echo "$p" >"$d/pid"; wait "$p"; echo "$?" >"$d/status" ) &
   else
@@ -168,8 +167,12 @@ while IFS= read -r line; do
           smart-log|self-test-log|device-self-test) ;; *) ok=0;; esac ;;
       smartctl|/usr/sbin/smartctl)
         # Nur lesende SMART-Abfrage ganzer Datentraeger im JSON-Format.
-        [ $# -eq 4 ] && [ "$2" = "-a" ] && [ "$3" = "-j" ] || ok=0
-        case "${4:-}" in /dev/sd[a-z]|/dev/sd[a-z][a-z]|/dev/sd[a-z][a-z][a-z]|/dev/nvme[0-9]|/dev/nvme[0-9][0-9]) ;; *) ok=0;; esac ;;
+        case "$#:$2:$3:$4:$5" in
+          4:-a:-j:*:) target=$4 ;;
+          6:-d:sat:-a:-j) target=$6; case "$target" in /dev/sd*) ;; *) ok=0;; esac ;;
+          *) target=""; ok=0 ;;
+        esac
+        case "$target" in /dev/sd[a-z]|/dev/sd[a-z][a-z]|/dev/sd[a-z][a-z][a-z]|/dev/nvme[0-9]|/dev/nvme[0-9][0-9]) ;; *) ok=0;; esac ;;
       ipmitool)
         case "${2:-} ${3:-}" in
           "sdr type"|"sdr elist"|"sel list"|"sel elist"|"sel info"|"mc info") ;;
@@ -215,10 +218,14 @@ while IFS= read -r line; do
       modprobe) [ $# -eq 3 ] && [ "$2" = "-q" ] && case "$3" in ipmi_si|ipmi_devintf) true;; *) false;; esac || ok=0 ;;
       swapoff) [ $# -eq 2 ] && [ "$2" = "-a" ] || ok=0 ;;
       swapon)
-        # Gesamttest: Swap nach dem RAM-Fuelltest wieder aktivieren (alle oder ein Geraet/eine Datei).
-        [ $# -eq 2 ] || ok=0
-        case "${2:-}" in -a|/?*) ;; *) ok=0;; esac
-        case "${2:-}" in *..*|*//*) ok=0;; esac ;;
+        case "$#" in
+          2) swap=$2 ;;
+          4) [ "$2" = "-p" ] || ok=0
+             case "$3" in ''|*[!0-9]*) ok=0;; esac
+             swap=$4 ;;
+          *) swap=""; ok=0 ;;
+        esac
+        case "$swap" in *..*|*//*) ok=0;; /?*) ;; *) ok=0;; esac ;;
       zpool)
         # Nur Scrub starten/abbrechen; Pool-Namen beginnen mit einem Buchstaben.
         case $# in 3) [ "$2" = "scrub" ] || ok=0; pool=$3;; 4) [ "$2 $3" = "scrub -s" ] || ok=0; pool=$4;; *) ok=0;; esac
@@ -368,7 +375,7 @@ while IFS= read -r line; do
     ;;
   FIOJOB)
     # Tokens: --flag[=wert] (CLI), @name (neuer Abschnitt), schluessel=wert.
-    ok=1; flags=""; body=""; section=0; nfile=0; writes=0; devonly=1
+    ok=1; flags=""; body=""; section=0; target=0; nfile=0
     for a in "$@"; do
       case "$a" in
         --readonly|--eta=always|--eta=never|--eta=auto|--output-format=json|--output-format=normal|--group_reporting)
@@ -376,29 +383,36 @@ while IFS= read -r line; do
         --eta-interval=*|--status-interval=*)
           case "${a#*=}" in ''|*[!0-9]*) ok=0;; esac; flags="$flags $a" ;;
         @*)
+          [ "$section" != 2 ] || [ "$target" = 1 ] || ok=0
+          target=0
           name=${a#@}
           case "$name" in ''|*[!A-Za-z0-9_.-]*) ok=0;; esac
           body="$body
-[$name]"; section=1 ;;
+[$name]"
+          if [ "$name" = global ]; then
+            [ "$section" = 0 ] || ok=0
+            section=1
+          else
+            section=2
+          fi ;;
         *=*)
-          [ "$section" = 1 ] || ok=0
+          [ "$section" != 0 ] || ok=0
           k=${a%%=*}; v=${a#*=}
           [ -n "$v" ] || ok=0
           case "$k" in
-            rw) case "$v" in read|randread) ;; write|randwrite|randrw|readwrite|rw) writes=1;; *) ok=0;; esac ;;
+            rw) case "$v" in read|randread) ;; *) ok=0;; esac ;;
             ioengine) case "$v" in libaio|io_uring|psync|sync|pvsync|posixaio) ;; *) ok=0;; esac ;;
             filename)
-              case "$v" in /*) ;; *) ok=0;; esac
-              case "$v" in *..*|*//*|*[!A-Za-z0-9/_.-]*) ok=0;; esac
-              case "$v" in /dev/*) ;; *) devonly=0;; esac
-              nfile=$((nfile+1)) ;;
-            bs|size|offset|offset_increment) case "$v" in *[!0-9kKmMgG%]*) ok=0;; esac ;;
-            iodepth|numjobs|runtime|loops|verify_backlog|verify_backlog_batch) case "$v" in *[!0-9]*) ok=0;; esac ;;
-            direct|time_based|group_reporting|error_dump|allow_file_create|do_verify|verify_fatal|verify_dump|sync|unlink|create_on_open)
+              [ "$section" = 2 ] && [ "$target" = 0 ] || ok=0
+              printf '%s\n' "$v" | grep -Eq '^/dev/(sd[a-z]+|nvme[0-9]+n[0-9]+|[vh]d[a-z]+|mmcblk[0-9]+)$' || ok=0
+              [ -b "$v" ] && [ ! -L "$v" ] || ok=0
+              target=1; nfile=$((nfile+1)) ;;
+            bs|size|offset) case "$v" in *[!0-9kKmMgG%]*) ok=0;; esac ;;
+            iodepth|numjobs|runtime) case "$v" in *[!0-9]*) ok=0;; esac ;;
+            direct|time_based|group_reporting|error_dump)
               case "$v" in 0|1) ;; *) ok=0;; esac ;;
-            continue_on_error) case "$v" in none|read|write|io|verify|all) ;; *) ok=0;; esac ;;
-            verify) case "$v" in ''|*[!a-z0-9-]*) ok=0;; esac ;;
-            name) case "$v" in ''|*[!A-Za-z0-9_.-]*) ok=0;; esac ;;
+            allow_file_create) [ "$v" = 0 ] || ok=0 ;;
+            continue_on_error) [ "$v" = read ] || ok=0 ;;
             *) ok=0 ;;
           esac
           body="$body
@@ -406,15 +420,13 @@ $k=$v" ;;
         *) ok=0 ;;
       esac
     done
-    [ "$nfile" -ge 1 ] || ok=0
-    # Schreibende Aufträge als root nur auf Blockgeräte, nie auf beliebige Dateien.
-    [ "$writes" = 0 ] || [ "$devonly" = 1 ] || ok=0
+    [ "$nfile" -ge 1 ] && [ "$target" = 1 ] || ok=0
     if [ "$ok" != 1 ]; then echo "@@ERR Befehl nicht erlaubt"; continue; fi
     fio_bin=$(command -v fio 2>/dev/null) || { echo "@@ERR Programm nicht gefunden: fio"; continue; }
     njob=$((njob+1)); jobfile="$work/jobs/$njob.fio"
     printf '%s\n' "$body" >"$jobfile" || { echo "@@ERR Jobdatei"; continue; }
     set -f; set -- $flags; set +f
-    launch "$fio_bin" "$@" "$jobfile"
+    launch "$fio_bin" --readonly --allow_file_create=0 "$@" "$jobfile"
     ;;
   RASQUERY)
     # Feste Abfrage der rasdaemon-Datenbank; Baseline ist kompaktes JSON oder null.
@@ -428,7 +440,7 @@ $k=$v" ;;
     grace=${2:-10}; case "$grace" in ''|*[!0-9]*) grace=10;; esac
     case " $jobs " in
       *" ${1:-} "*)
-        kill_group "$1" TERM
+        if [ -f "$1/interrupt" ]; then kill_group "$1" INT; else kill_group "$1" TERM; fi
         wait_status "$1" $((grace*10))
         # Nachzuegler der Gruppe (z. B. Kindprozesse, die SIGTERM ignorieren) hart beenden.
         kill_group "$1" KILL

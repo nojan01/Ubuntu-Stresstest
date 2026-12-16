@@ -21,12 +21,13 @@ if [[ "${IN_CONTAINER:-0}" != "1" ]]; then
     mkdir -p "$REPO_DIR/build/el9"
     extra=()
     [[ "$TARGETS" == "--shell" ]] && { extra=(-it); TARGETS="bash"; }
+    read -r -a target_args <<< "$TARGETS"
     exec "$ENGINE" run --rm "${extra[@]}" \
         -v "$REPO_DIR:/src:Z" \
         -e IN_CONTAINER=1 \
         -e HARDWARETEST_BUILD_IMAGE="$IMAGE" \
         -w /src \
-        "$IMAGE" bash /src/scripts/build_in_container.sh $TARGETS
+        "$IMAGE" bash /src/scripts/build_in_container.sh "${target_args[@]}"
 fi
 
 # ---- ab hier im Container -------------------------------------------------

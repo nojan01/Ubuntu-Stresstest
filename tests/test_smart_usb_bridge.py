@@ -39,7 +39,7 @@ def test_unknown_usb_bridge_retries_with_sat(monkeypatch):
 
 
 def test_unknown_usb_bridge_sat_also_fails(monkeypatch):
-    calls, fake_run = _patch(monkeypatch, {"plain": (1, USB_FAIL), "sat": (2, USB_FAIL)})
+    _calls, fake_run = _patch(monkeypatch, {"plain": (1, USB_FAIL), "sat": (2, USB_FAIL)})
     info = system_info.read_smart_info("/dev/sda")
     assert info.healthy is None
     assert "USB-Bridge" in info.error and "sat" in info.error

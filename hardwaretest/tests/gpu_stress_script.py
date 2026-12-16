@@ -24,6 +24,12 @@ import threading
 import time
 from typing import Dict, List, Optional
 
+try:
+    from hardwaretest.tests.worker_process import can_fork_workers
+except ModuleNotFoundError:  # standalone scripts, including system Python -I
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from worker_process import can_fork_workers
+
 # --- CPU-Referenz der Rechenlast ----------------------------------------------
 FMA_A = 0.999999
 FMA_B = 1e-6
@@ -455,6 +461,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(argv)
     gpus = [int(part) for part in args.gpus.split(",") if part.strip()]
     percent = max(10, min(95, args.memory_percent))
+
+    if not can_fork_workers():
+        print("ERGEBNIS: NICHT AUSSAGEKRÄFTIG – GPU-Test benötigt einen eigenen "
+              "Prozess mit genau einem Thread.", flush=True)
+        return EXIT_INCONCLUSIVE
 
     # Je GPU ein Prozess; fork vor cuInit ist mit CUDA unproblematisch.
     children: dict[int, int] = {}

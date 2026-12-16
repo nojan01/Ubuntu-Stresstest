@@ -90,7 +90,7 @@ def merge_remapped_rows(specs: list[GpuSpecs], text: str) -> None:
         target = by_bus.get(row[0].strip().casefold())
         if target is None:
             continue
-        for name, value in zip(REMAPPED_FIELDS[1:], row[1:]):
+        for name, value in zip(REMAPPED_FIELDS[1:], row[1:], strict=False):
             target[name] = _clean(value)
 
 

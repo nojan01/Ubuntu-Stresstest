@@ -76,9 +76,11 @@ def runner_report(test: str, title: str, result, *, started: Optional[datetime],
     tr = language_manager.tr
     if result is None:
         status, summary = STATUS_CANCELLED, tr("Kein Ergebnis – Test wurde vorzeitig beendet.")
-    elif cancelled:
+    elif cancelled or result.abort_reason:
         status = STATUS_FAILED if result.errors else STATUS_CANCELLED
-        summary = tr("Manuell gestoppt nach {seconds:.0f} s.", seconds=result.duration_actual)
+        template = ("Sicherheitsstopp nach {seconds:.0f} s." if result.abort_reason == "Sicherheitsstopp"
+                    else "Manuell gestoppt nach {seconds:.0f} s.")
+        summary = tr(template, seconds=result.duration_actual)
     elif result.passed:
         status, summary = STATUS_PASSED, tr("Keine Fehler gefunden ({seconds:.0f} s).", seconds=result.duration_actual)
     else:

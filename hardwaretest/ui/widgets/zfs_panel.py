@@ -365,7 +365,7 @@ class ZfsPanel(QWidget):
                 status = STATUS_CANCELLED
             elif last is not None and last.scan_result == "passed" and not last.has_errors:
                 status = STATUS_PASSED
-            elif last is not None and last.scan_result == "failed" or (last is not None and last.has_errors):
+            elif (last is not None and last.scan_result == "failed") or (last is not None and last.has_errors):
                 status = STATUS_FAILED
             else:
                 status = STATUS_WARNING

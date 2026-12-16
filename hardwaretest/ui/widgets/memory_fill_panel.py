@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 from datetime import datetime
+from hardwaretest.tests.memory_fill_guard import acquire_gate, RamFillBusy
 from typing import Callable, Optional
 
 from PySide6.QtCore import QThread, QTimer, Signal, Qt
@@ -264,6 +266,13 @@ class MemoryFillPanel(QWidget):
     #  Test-Steuerung                                                        #
     # --------------------------------------------------------------------- #
 
+    _reservation = None
+
+    def _release_reservation(self):
+        if self._reservation is not None:
+            os.close(self._reservation)
+            self._reservation = None
+
     def start_test(self) -> None:
         if self.runner and self.runner.is_running():
             return
@@ -277,6 +286,21 @@ class MemoryFillPanel(QWidget):
         if self._start_after_swap:
             return
 
+        if not getattr(self, "can_start", lambda: True)():
+            self._append_log("Bitte zuerst andere Tests beenden.")
+            return
+        try:
+            self._reservation = acquire_gate(exclusive=True)
+        except (OSError, RamFillBusy) as exc:
+            self._append_log(str(exc))
+            return
+        try:
+            self._start_reserved()
+        finally:
+            if not self._start_after_swap:
+                self._release_reservation()
+
+    def _start_reserved(self):
         # Bei aktivem Swap: asynchron deaktivieren, Runner startet erst im Erfolgs-Slot.
         if self._system_info.swap_enabled:
             self._append_log("Swap ist aktiv – versuche automatisch zu deaktivieren …")
@@ -310,7 +334,7 @@ class MemoryFillPanel(QWidget):
         return True
 
     def _launch_runner(self) -> None:
-        if not getattr(self, "can_start", lambda: True)():
+        if self._reservation is None and not getattr(self, "can_start", lambda: True)():
             self._append_log("RAM-Fuelltest nicht gestartet: Bitte zuerst andere Tests beenden.")
             return
         if self.runner and self.runner.is_running():
@@ -328,6 +352,7 @@ class MemoryFillPanel(QWidget):
             pause_seconds=self.pause_seconds.value(),
             log_fn=self._handle_runner_log,
         )
+        self.runner.reserved_gate = self._reservation
         try:
             self.runner.start()
         except Exception as exc:
@@ -353,18 +378,29 @@ class MemoryFillPanel(QWidget):
         self.result_label.setStyleSheet("")
         self._append_log("Zyklischer RAM-Fuelltest gestartet …")
 
-    def stop_test(self) -> None:
+    def stop_test(self, *, safety: bool = False) -> None:
+        if self._start_after_swap:
+            self._reset_pending_start()
         if not self.runner:
             return
-        self.runner.stop()
+        if not self.runner.is_running():
+            return
+        reason = "Sicherheitsstopp" if safety else "Manuell gestoppt"
+        self.runner.abort_reason = reason
+        self.runner.stop(aborted=True)
         self.timer.stop()
         self.temp_widget.stop_monitoring()
         self.start_btn.setEnabled(True)
         self.stop_btn.setEnabled(False)
         self.progress_bar.setValue(0)
-        self.progress.setText(language_manager.tr("Manuell gestoppt"))
-        self._show_result()
-        self._append_log("Test manuell gestoppt.")
+        self.progress.setText(language_manager.tr(reason))
+        result = self.runner.get_result()
+        if result and result.passed:
+            self.result_label.setText(language_manager.tr(reason))
+            self.result_label.setStyleSheet("color: #ffb52e; font-weight: bold;")
+        else:
+            self._show_result()
+        self._append_log(language_manager.tr(reason))
         self._write_report(cancelled=True)
 
     # --------------------------------------------------------------------- #
@@ -580,6 +616,7 @@ class MemoryFillPanel(QWidget):
     def _on_swap_worker_finished(self, worker=None) -> None:
         if release_worker(self, "_swap_worker", worker):
             self._reset_pending_start()
+            self._release_reservation()
             self._refresh_system_info(update_memory_value=False)
 
     def _enable_swap(self) -> None:

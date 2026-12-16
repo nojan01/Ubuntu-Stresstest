@@ -11,7 +11,7 @@ import contextlib
 from collections import deque
 import math
 from dataclasses import asdict
-from hardwaretest.core.paths import self_command_for_user, self_command_for_root
+from hardwaretest.core.paths import self_command_for_user, self_command_for_root, system_tool_env
 from hardwaretest.tests.disk_write import BlockDevice, validate_targets
 import functools
 import os
@@ -39,7 +39,7 @@ def _best_ioengine() -> str:
     """
     try:
         result = subprocess.run(
-            ["fio", "--enghelp"],
+            ["fio", "--enghelp"], env=system_tool_env(),
             capture_output=True, text=True, timeout=5,
         )
         if "io_uring" in (result.stdout or "") and _io_uring_enabled():

@@ -73,6 +73,7 @@ INCLUDE=(
     requirements-build.txt
     pyproject.toml
     .gitignore
+    .github/workflows/release.yml
 )
 PRESENT=()
 for path in "${INCLUDE[@]}"; do

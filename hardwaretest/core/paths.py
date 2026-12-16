@@ -25,6 +25,18 @@ def resource_path(*parts: str) -> Path:
     return application_root().joinpath(*parts)
 
 
+def system_tool_env() -> dict[str, str]:
+    """Externe Programme benötigen die Systembibliotheken statt der PyInstaller-Kopien."""
+    env = os.environ.copy()
+    if getattr(sys, "frozen", False):
+        original = env.pop("LD_LIBRARY_PATH_ORIG", None)
+        if original:
+            env["LD_LIBRARY_PATH"] = original
+        else:
+            env.pop("LD_LIBRARY_PATH", None)
+    return env
+
+
 def self_command_for_root() -> list[str]:
     """Programmaufruf für Worker, die per sudo/pkexec als root laufen.
 

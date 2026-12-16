@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Callable, List, Optional, Union
 
 from hardwaretest.core import ras, session_log
+from hardwaretest.core.paths import system_tool_env
 from hardwaretest.tests.memory_fill_guard import acquire_gate, RamFillBusy
 
 
@@ -229,6 +230,7 @@ class BaseTestRunner:
         # Avoid Python callbacks between fork and exec in a threaded Qt process.
         if not shutil.which(cmd[0]):
             raise FileNotFoundError(cmd[0])
+        env = system_tool_env() if cmd[0] == "fio" else None
         if os.path.isfile("/usr/bin/setpriv"):
             cmd = ["/usr/bin/setpriv", "--pdeathsig", "TERM", "--", *cmd]
         self._process = subprocess.Popen(
@@ -237,7 +239,7 @@ class BaseTestRunner:
             stderr=subprocess.STDOUT,
             stdin=subprocess.PIPE,
             text=True,
-            cwd=self._work_dir,
+            cwd=self._work_dir, env=env,
             encoding="utf-8", errors="replace",
             pass_fds=(self._gate_fd,) if self.exclusive_ram else (),
         )

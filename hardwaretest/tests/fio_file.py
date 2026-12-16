@@ -8,6 +8,8 @@ import subprocess
 import tempfile
 import time
 
+from hardwaretest.core.paths import system_tool_env
+
 
 def checked_bytes(payload, jobs, size, mode):
     rows = payload["jobs"]
@@ -44,7 +46,7 @@ def main(args):
         while not stopped:
             child = subprocess.Popen(
                 ["/usr/bin/setpriv", "--pdeathsig", "TERM", "--", "fio", *options],
-                cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                cwd=work, env=system_tool_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 stdin=subprocess.DEVNULL, text=True, errors="replace",
             )
             if stopped:

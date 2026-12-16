@@ -14,6 +14,7 @@ import pytest
 import yaml
 
 from hardwaretest.core import privilege, test_plan
+from hardwaretest.core.paths import system_tool_env
 from hardwaretest.core.report import Report, write_report
 from hardwaretest.core.test_runner import BaseTestRunner, TestParameters
 from hardwaretest.tests import disk_write, memory_fill_guard
@@ -104,6 +105,19 @@ def test_file_verification_rejects_missing_reads():
     job = {"error": 0, "write": {"io_bytes": 4096}, "read": {"io_bytes": 0}}
     with pytest.raises(ValueError):
         checked_bytes({"jobs": [job]}, 1, 4096, "write")
+
+
+@pytest.mark.parametrize("original", [None, "/opt/system/lib"])
+def test_system_tool_uses_host_libraries(monkeypatch, original):
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/bundle/_internal")
+    monkeypatch.delenv("LD_LIBRARY_PATH_ORIG", raising=False)
+    if original:
+        monkeypatch.setenv("LD_LIBRARY_PATH_ORIG", original)
+    env = system_tool_env()
+    assert env.get("LD_LIBRARY_PATH") == original
+    assert "LD_LIBRARY_PATH_ORIG" not in env
+    assert os.environ["LD_LIBRARY_PATH"] == "/bundle/_internal"
 
 
 @pytest.mark.skipif(not shutil.which("fio"), reason="fio not installed")

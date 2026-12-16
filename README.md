@@ -2,6 +2,16 @@
 
 PySide6-Anwendung zum Starten von Hardware-Stresstests für **PCs, Workstations und Server**. Nutzt bewährte Werkzeuge: `stress-ng`, `Prime95 (mprime)`, `OpenDCDiag`, `fio`. Zielplattformen sind **Ubuntu 24.04 und 26.04 (amd64)** sowie **AlmaLinux/RHEL/Rocky 9 und 10 (x86_64, RPM)**. Andere Distributionen werden nicht zugesichert. Optionale HPE-Smart-Array-Funktionen sind ausdrücklich als **HPE-spezifisch** gekennzeichnet und für normale PCs nicht erforderlich.
 
+### Neu in 0.3.29
+
+- „Report öffnen“ im Tab „Informationen“ startet den JSON Viewer mit den
+  Systembibliotheken. Wenn der Viewer nicht gestartet werden kann, versucht
+  Hardwaretest, den JSON-Bericht im Browser zu öffnen.
+- Der Videotest zeigt die Ergebnisse für Encoder und Decoder im Klartext.
+  Fehlende GPU-Messwerte werden getrennt ausgewiesen. Die Rohdaten stehen
+  im HTML-Bericht. Beim Sprachwechsel bleiben Testergebnis, Berichtspfad
+  und Meldungen zu Schreibfehlern sichtbar.
+
 ### Neu in 0.3.28
 
 [Downloads und SHA-256-Prüfsummen für 0.3.28](https://github.com/nojan01/Ubuntu-Stresstest/releases/tag/v0.3.28)
@@ -539,7 +549,7 @@ Mitgeliefertes OpenDCDiag: Apache License 2.0, siehe `vendor/opendcdiag/LICENSE`
 
 ### Variante A – Debian-Paket (empfohlen)
 
-Für die Installation wird nur die Datei `hardwaretest_0.3.28_amd64.deb` benötigt.
+Für die Installation wird nur die Datei `hardwaretest_0.3.29_amd64.deb` benötigt.
 
 1. Die DEB-Datei herunterladen.
 2. Im Dateimanager doppelt anklicken und im Paketinstallationsprogramm

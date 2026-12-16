@@ -743,13 +743,26 @@ _EN: dict[str, str] = {
     "{page}/{pages} ({first}–{last})": "{page}/{pages} ({first}–{last})",
     "Swap noch aktiv": "Swap still active",
     "Swap konnte nicht deaktiviert werden.\n\nDer Test koennte auf die Festplatte ausweichen und unzuverlaessige Ergebnisse liefern.\n\nTrotzdem starten?": "Swap could not be disabled.\n\nThe test might spill over to disk and produce unreliable results.\n\nStart anyway?",
+    # Video
+    "Videotest läuft …": "Video test running …",
+    "Prüfungen bestanden": "Checks passed",
+    "{passed} von {total} Prüfungen bestanden": "{passed} of {total} checks passed",
+    "Nicht vollständig geprüft / nicht unterstützt": "Incomplete checks or unsupported features",
+    "Verarbeitungsfehler – Protokoll prüfen": "Processing error – check the log",
+    "Nicht verfügbar": "Unavailable",
+    "Lasttest": "Load test",
+    "GPU-Temperatur und Auslastung werden hier nicht erfasst.":
+        "GPU temperature and utilization are not collected here.",
+    "Lasttest nach {seconds} s": "Load test after {seconds} s",
+    "Fehlende GPU-Messwerte haben keinen Einfluss auf die Codec-Prüfung.":
+        "Missing GPU telemetry does not affect the codec check.",
     # Berichte (ReportBar / core.report)
     "Bericht öffnen": "Open report",
     "Berichtsordner": "Report folder",
     "Berichtsordner: {path}": "Report folder: {path}",
     "Öffnet ~/Downloads mit allen hwtest-Berichten": "Opens ~/Downloads with all hwtest reports",
     "Noch kein Bericht – wird nach Testende in ~/Downloads geschrieben.": "No report yet – written to ~/Downloads when the test finishes.",
-    "Bericht: {path}": "Report: {path}",
+    "Bericht gespeichert unter {path}": "Report saved to {path}",
     "Bericht konnte nicht geschrieben werden: {error}": "Report could not be written: {error}",
     "{title} – CPU-/RAM-Stresstest": "{title} – CPU/RAM stress test",
     "Kein Ergebnis – Test wurde vorzeitig beendet.": "No result – test ended prematurely.",

@@ -5,10 +5,49 @@ import json
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (QComboBox,QFormLayout,QGroupBox,QHBoxLayout,QLabel,
                               QMessageBox,QPlainTextEdit,QPushButton,QSpinBox,QVBoxLayout)
-from hardwaretest.core.report import Report
+from hardwaretest.core.report import Report, status_label
+from hardwaretest.ui.i18n import language_manager
 from hardwaretest.core.test_runner import TestParameters
 from hardwaretest.tests.video_codec_runner import VideoCodecRunner, vaapi_devices
 from hardwaretest.ui.widgets.report_bar import ReportBar
+
+
+_CODECS = {'h264': 'H.264', 'hevc': 'HEVC (H.265)', 'av1': 'AV1'}
+_DIRECTIONS = {'encode': 'Encoder', 'decode': 'Decoder', 'stress': 'Lasttest'}
+
+
+def _result_label(status):
+    if status == 'unsupported':
+        return language_manager.tr("Nicht unterstützt")
+    if status == 'unavailable':
+        return language_manager.tr("Nicht verfügbar")
+    return status_label('failed' if status == 'error' else status, language_manager.language)
+
+
+def _event_line(event):
+    """Keep the original event in the HTML report, show the user what was tested."""
+    kind = event.get('event')
+    if kind == 'gpu':
+        gpu = event.get('gpu', '')
+        if event.get('values', {}).get('available') is False:
+            return f"GPU {gpu} · " + language_manager.tr("GPU-Temperatur und Auslastung werden hier nicht erfasst.")
+        return f"GPU {gpu}"
+    if kind == 'result':
+        codec = event.get('codec', '')
+        direction = event.get('direction', '')
+        case = f"{_CODECS.get(codec, codec)} {language_manager.tr(_DIRECTIONS.get(direction, direction))}"
+        status = event.get('status', '')
+        detail = event.get('detail', '').strip().splitlines()
+        # FFmpeg also emits follow-up errors when a codec is unsupported.
+        reason = detail[0] if detail and status != 'unsupported' else ''
+        return ' · '.join(filter(None, (case.strip(), _result_label(status), reason)))
+    if kind == 'telemetry':
+        line = language_manager.tr("Lasttest nach {seconds} s", seconds=event.get('elapsed', 0))
+        streams = [f"{s.get('case', '')} {s['fps']} fps" for s in event.get('streams', []) if s.get('fps')]
+        return ' · '.join([line, *streams])
+    if kind in ('gpu_end', 'summary', 'cancelled'):
+        return ''
+    return ' · '.join(f'{key}={value}' for key, value in event.items())
 
 
 class VideoCodecPanel(QGroupBox):
@@ -19,6 +58,7 @@ class VideoCodecPanel(QGroupBox):
         self.can_start = can_start
         self.vaapi = vaapi
         self.device = QComboBox()
+        self.device.setProperty("hardwaretest_dynamic", True)
         self.refresh_btn = QPushButton('GPUs suchen') if vaapi else None
         if vaapi:
             self.refresh_btn.clicked.connect(self.refresh_devices)
@@ -56,6 +96,10 @@ class VideoCodecPanel(QGroupBox):
         if vaapi:
             form.insertRow(1, '', self.refresh_btn)
             self.status.setText('Intel- und AMD-GPUs mit DRM-Rendergerät. Nicht unterstützte Codecs werden separat ausgewiesen.')
+        self.status._hardwaretest_runtime_text = True
+        self._status_key = self.status.text()
+        self._status_values = {}
+        language_manager.language_changed.connect(self._translate_status)
         buttons=QHBoxLayout()
         buttons.addWidget(self.start_btn)
         buttons.addWidget(self.stop_btn)
@@ -76,6 +120,14 @@ class VideoCodecPanel(QGroupBox):
         self.timer.timeout.connect(self._poll)
         self.start_btn.clicked.connect(self._start)
         self.stop_btn.clicked.connect(self._stop)
+
+    def _set_status(self, key, **values):
+        self._status_key = key
+        self._status_values = values
+        self._translate_status()
+
+    def _translate_status(self):
+        self.status.setText(language_manager.tr(self._status_key, **self._status_values))
 
     def refresh_devices(self):
         selected = self.device.currentData()
@@ -109,7 +161,9 @@ class VideoCodecPanel(QGroupBox):
         self.stop_btn.setEnabled(True)
         for widget in (self.device,self.codec,self.mode,self.duration,self.streams):
             widget.setEnabled(False)
-        self.status.setText('Videotest läuft …')
+        self._set_status("Videotest läuft …")
+        self.report_bar.set_path(None)
+        self.status.setStyleSheet("")
         self.output.clear()
         self.timer.start()
 
@@ -122,7 +176,9 @@ class VideoCodecPanel(QGroupBox):
             bar = self.output.verticalScrollBar()
             position = bar.value()
             follow = position == bar.maximum()
-            self.output.appendPlainText('\n'.join(json.dumps(e, ensure_ascii=False) for e in new_events))
+            lines = list(filter(None, map(_event_line, new_events)))
+            if lines:
+                self.output.appendPlainText('\n'.join(lines))
             bar.setValue(bar.maximum() if follow else position)
             self._shown_events += len(new_events)
         if not runner.is_running() and runner.get_result() is not None:
@@ -150,22 +206,31 @@ class VideoCodecPanel(QGroupBox):
             status='passed'
         labels={'passed':'Prüfungen bestanden','warning':'Nicht vollständig geprüft / nicht unterstützt',
                 'failed':'Verarbeitungsfehler – Protokoll prüfen','cancelled':'Abgebrochen'}
-        self.status.setText(labels[status])
-        report=Report(test='vaapi-video' if self.vaapi else 'nvidia-video',title=self.backend,status=status,summary=labels[status],
+        if status in ('passed', 'warning') and statuses:
+            self._set_status("{passed} von {total} Prüfungen bestanden",
+                             passed=statuses.count('passed'), total=len(statuses))
+        else:
+            self._set_status(labels[status])
+        self.status.setStyleSheet("font-weight: bold;")
+        if result and result.errors:
+            self.output.appendPlainText('\n'.join(result.errors))
+        report=Report(test='vaapi-video' if self.vaapi else 'nvidia-video',title=self.backend,status=status,summary=self.status.text(),
                       started=self.started,finished=datetime.now(),
                       parameters=[('GPU',f'{g.model} / {g.uuid}') for g in runner.gpus]+
                                  [('Codec',runner.codec),('Prüfung',runner.mode),('Lastsekunden / GPU',str(runner.params.duration_seconds)),('Streams',str(runner.streams))],
                       raw_output='\n'.join(json.dumps(e,ensure_ascii=False) for e in runner.events))
         report.add_section('Einzelergebnisse','table',header=['GPU','Codec','Prüfung','Status','Details'],
-            rows=[(r.get('gpu',''),r.get('codec',''),r.get('direction',''),r.get('status',''),r.get('detail','')) for r in runner.results])
+            rows=[(r.get('gpu',''),_CODECS.get(r.get('codec'), ''),
+                   language_manager.tr(_DIRECTIONS.get(r.get('direction'), r.get('direction',''))),
+                   _result_label(r.get('status','')),r.get('detail','')) for r in runner.results])
         comparison = list(runner.comparison.rows({g.uuid: g.model for g in runner.gpus}))
         if comparison:
             report.add_section("GPU-Vergleich unter Videolast", "table", rows=comparison,
                                header=["GPU", "PCI", "Streams", "Σ fps (Ø)", "Max °C", "Max W",
                                        "Max MHz", "Max PCIe-Lanes", "Δ zum Modellmedian (ab ±20 %)"])
-        report.hints=['Nicht unterstützt und fehlende Voraussetzungen sind keine bestandenen Prüfungen.',
-                      'SSIM-Grenze 0.95 für diese Testsequenzen; ein Fehler beweist keinen Hardwaredefekt.',
-                      'GPU-Auslastung/Temperatur im Rohprotokoll, soweit verfügbar. Kein vollständiges Xid-Kernelprotokoll.']
+        report.hints = ['SSIM-Grenze 0.95 für diese Testsequenzen.']
+        if any(e.get('values', {}).get('available') is False for e in runner.events):
+            report.hints.append(language_manager.tr("Fehlende GPU-Messwerte haben keinen Einfluss auf die Codec-Prüfung."))
         self.report_bar.publish(report)
         self._runner=None
         self.start_btn.setEnabled(True)

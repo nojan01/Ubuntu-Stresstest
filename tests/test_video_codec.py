@@ -188,3 +188,76 @@ def test_panel_appends_only_unseen_events():
     assert panel.output.blockCount() == 81
     assert bar.value() == 0
     panel.close()
+
+
+def test_vaapi_results_and_report_survive_retranslation(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from PySide6.QtWidgets import QApplication
+    from hardwaretest.core.test_runner import TestParameters
+    from hardwaretest.tests.video_codec_runner import VideoCodecRunner
+    from hardwaretest.ui.i18n import language_manager
+    from hardwaretest.ui.widgets import report_bar
+    from hardwaretest.ui.widgets.video_codec_panel import VideoCodecPanel
+
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.setattr(language_manager, "_language", "de")
+    panel = VideoCodecPanel(None, lambda: True, vaapi=True)
+    language_manager.retranslate_widget_tree(panel)
+    gpu = SimpleNamespace(model="Intel", uuid="/dev/dri/renderD128")
+    runner = VideoCodecRunner(TestParameters(0), [gpu], codec="h264")
+    for event in [
+        dict(event="gpu", values={"available": False}),
+        dict(event="result", codec="h264", direction="encode", status="passed", detail="SSIM=0.999446"),
+        dict(event="result", codec="h264", direction="decode", status="passed", detail="30 Bilder"),
+        dict(event="summary", passed=2, errors=0, incomplete=0),
+    ]:
+        runner._check_line_for_errors(json.dumps(dict(event, gpu=gpu.uuid)))
+    monkeypatch.setattr(runner, "is_running", lambda: False)
+    monkeypatch.setattr(runner, "get_result", lambda: SimpleNamespace(errors=[]))
+    panel._runner = runner
+    panel._shown_events = 0
+    panel._poll()
+
+    path = panel.report_bar.last_path
+    assert path.is_file() and path.parent == tmp_path / "Downloads"
+    html = path.read_text()
+    assert "BESTANDEN" in html and "SSIM=0.999446" in html
+    assert "available" in html and "available" not in panel.output.toPlainText()
+    assert "H.264 Encoder" in panel.output.toPlainText()
+    opened = []
+    monkeypatch.setattr(report_bar, "open_html_report", lambda file, parent: opened.append(file))
+    for language, result in [("de", "2 von 2"), ("en", "2 of 2"), ("de", "2 von 2")]:
+        monkeypatch.setattr(language_manager, "_language", language)
+        panel._translate_status()
+        panel.report_bar.retranslate()
+        language_manager.retranslate_widget_tree(panel)
+        assert result in panel.status.text()
+        assert str(path) in panel.report_bar.label.text()
+        panel.report_bar.open_btn.click()
+    assert opened == [path] * 3
+    panel.deleteLater()
+    app.processEvents()
+
+
+def test_report_write_error_not_hidden_by_retranslation(monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    from hardwaretest.core.report import Report
+    from hardwaretest.ui.i18n import language_manager
+    from hardwaretest.ui.widgets import report_bar
+
+    app = QApplication.instance() or QApplication([])
+    bar = report_bar.ReportBar()
+    language_manager.retranslate_widget_tree(bar)
+
+    def fail(_report):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(report_bar, "write_report", fail)
+    bar.publish(Report(test="vaapi-video", title="VA-API", status="passed"))
+    bar.retranslate()
+    language_manager.retranslate_widget_tree(bar)
+    assert "disk full" in bar.label.text()
+    assert not bar.open_btn.isEnabled() and bar.last_path is None
+    bar.deleteLater()
+    app.processEvents()

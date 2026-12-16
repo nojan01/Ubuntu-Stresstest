@@ -19,7 +19,10 @@ class ReportBar(QWidget):
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.last_path: Optional[Path] = None
+        self._write_error: Optional[str] = None
         self.label = QLabel()
+        # The main window also translates the tree. Never restore the initial placeholder.
+        self.label._hardwaretest_runtime_text = True
         self.label.setWordWrap(True)
         self.open_btn = QPushButton()
         self.folder_btn = QPushButton()
@@ -38,19 +41,24 @@ class ReportBar(QWidget):
         self.open_btn.setText(language_manager.tr("Bericht öffnen"))
         self.folder_btn.setText(language_manager.tr("Berichtsordner"))
         self.folder_btn.setToolTip(language_manager.tr("Öffnet ~/Downloads mit allen hwtest-Berichten"))
-        if self.last_path is None:
+        if self._write_error is not None:
+            self.label.setText(language_manager.tr("Bericht konnte nicht geschrieben werden: {error}",
+                                                  error=self._write_error))
+        elif self.last_path is None:
             self.label.setText(language_manager.tr("Noch kein Bericht – wird nach Testende in ~/Downloads geschrieben."))
         else:
-            self.label.setText(language_manager.tr("Bericht: {path}", path=self.last_path))
+            self.label.setText(language_manager.tr("Bericht gespeichert unter {path}", path=self.last_path))
 
     def publish(self, report: Report) -> Optional[Path]:
         """Schreibt den Bericht (Sprache der Oberfläche) und zeigt den Pfad an."""
+        self._write_error = None
         report.language = language_manager.language
         try:
             self.last_path = write_report(report)
         except OSError as exc:
             self.last_path = None
-            self.label.setText(language_manager.tr("Bericht konnte nicht geschrieben werden: {error}", error=exc))
+            self._write_error = str(exc)
+            self.retranslate()
             self.open_btn.setEnabled(False)
             return None
         self.open_btn.setEnabled(True)
@@ -58,6 +66,7 @@ class ReportBar(QWidget):
         return self.last_path
 
     def set_path(self, path: Optional[Path]) -> None:
+        self._write_error = None
         self.last_path = Path(path) if path else None
         self.open_btn.setEnabled(self.last_path is not None)
         self.retranslate()

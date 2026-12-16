@@ -48,3 +48,60 @@ def test_pyinstaller_libraries_not_passed_to_host_browser(monkeypatch):
     env = browser.browser_environment()
     assert env["LD_LIBRARY_PATH"] == "/system/lib"
     assert "QT_PLUGIN_PATH" not in env
+
+
+def test_json_report_button_uses_system_libraries(tmp_path, monkeypatch):
+    import os
+    from pathlib import Path
+    import sys
+    import time
+    from PySide6.QtWidgets import QApplication
+    from hardwaretest.ui.widgets import info_panel
+
+    qt = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(info_panel.InfoPanel, "_update_fastfetch_output", lambda self: None)
+    panel = info_panel.InfoPanel()
+    report = tmp_path / "report #1.json"
+    report.write_text("{}")
+    panel.last_report_path = report
+    viewer = tmp_path / "app"
+    viewer.write_text(
+        '#!/bin/sh\n'
+        'printf "%s\\n" "$1" "${LD_LIBRARY_PATH-unset}" "${QT_PLUGIN_PATH-unset}" > "$1.tmp"\n'
+        'mv "$1.tmp" "$1.opened"\n'
+    )
+    viewer.chmod(0o700)
+    monkeypatch.setattr(panel, "_find_json_viewer", lambda: str(viewer))
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/opt/hardwaretest/_internal")
+    monkeypatch.delenv("LD_LIBRARY_PATH_ORIG", raising=False)
+    monkeypatch.setenv("QT_PLUGIN_PATH", "/opt/hardwaretest/_internal/plugins")
+    panel.open_report_btn.click()
+    marker = Path(str(report) + ".opened")
+    for _ in range(150):
+        if marker.is_file():
+            break
+        time.sleep(0.01)
+    assert marker.read_text().splitlines() == [str(report), "unset", "unset"]
+    assert os.environ["LD_LIBRARY_PATH"] == "/opt/hardwaretest/_internal"
+    panel.deleteLater()
+    qt.processEvents()
+
+
+def test_json_report_falls_back_to_browser_if_viewer_cannot_start(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    from hardwaretest.ui.widgets import info_panel
+
+    qt = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(info_panel.InfoPanel, "_update_fastfetch_output", lambda self: None)
+    panel = info_panel.InfoPanel()
+    report = tmp_path / "report.json"
+    report.write_text("{}")
+    panel.last_report_path = report
+    monkeypatch.setattr(panel, "_find_json_viewer", lambda: str(tmp_path / "missing" / "app"))
+    opened = []
+    monkeypatch.setattr(info_panel, "open_in_browser", lambda path: opened.append(path) or True)
+    panel.open_report_btn.click()
+    assert opened == [report]
+    panel.deleteLater()
+    qt.processEvents()

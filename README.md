@@ -4,6 +4,8 @@ PySide6-Anwendung zum Starten von Hardware-Stresstests für **PCs, Workstations 
 
 ### Neu in 0.3.29
 
+[Downloads und SHA-256-Prüfsummen für 0.3.29](https://github.com/nojan01/Ubuntu-Stresstest/releases/tag/v0.3.29)
+
 - „Report öffnen“ im Tab „Informationen“ startet den JSON Viewer mit den
   Systembibliotheken. Wenn der Viewer nicht gestartet werden kann, versucht
   Hardwaretest, den JSON-Bericht im Browser zu öffnen.
@@ -578,7 +580,7 @@ Ein zusätzliches Installationsskript gehört nicht zur DEB-Auslieferung.
 
 ```bash
 sudo dnf install -y epel-release          # stress-ng, btop, fastfetch liegen in EPEL
-sudo dnf install -y ./hardwaretest-0.3.28-1.x86_64.rpm
+sudo dnf install -y ./hardwaretest-0.3.29-1.x86_64.rpm
 ```
 
 dnf installiert die nativen Abhängigkeiten automatisch. Die sudoers-Regeln
@@ -593,8 +595,8 @@ Das AppImage enthält ebenfalls Python, PySide6 und alle Python-Module. Es kann
 ohne Installation einer Python-Laufzeit gestartet werden:
 
 ```bash
-chmod +x Hardwaretest-0.3.28-x86_64.AppImage
-./Hardwaretest-0.3.28-x86_64.AppImage
+chmod +x Hardwaretest-0.3.29-x86_64.AppImage
+./Hardwaretest-0.3.29-x86_64.AppImage
 ```
 
 Native Diagnoseprogramme müssen auf der jeweiligen Distribution weiterhin über
@@ -606,7 +608,7 @@ deren Paketverwaltung installiert werden. Das AppImage wird mit
 #### 1. Zip entpacken nach `/opt/hardwaretest`
 
 ```bash
-sudo unzip Hardwaretest-v0.3.28.zip -d /opt/hardwaretest
+sudo unzip Hardwaretest-v0.3.29.zip -d /opt/hardwaretest
 ```
 
 ### 2. In das Verzeichnis wechseln

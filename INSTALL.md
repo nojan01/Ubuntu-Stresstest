@@ -90,7 +90,7 @@ sudo apt remove hardwaretest
 
 ```bash
 sudo mkdir -p /opt/hardwaretest
-sudo unzip Hardwaretest-v0.3.28.zip -d /opt/hardwaretest
+sudo unzip Hardwaretest-v0.3.29.zip -d /opt/hardwaretest
 ```
 
 ### Schritt 2 – In das Projektverzeichnis wechseln
@@ -144,7 +144,7 @@ Nach erfolgreicher Installation:
 ## 4. Inhalt des Installations-Zips
 
 ```
-Hardwaretest-v0.3.28.zip
+Hardwaretest-v0.3.29.zip
 ├── INSTALL.md                       ← diese Anleitung
 ├── README.md                        ← Feature-Übersicht
 ├── pyproject.toml                   ← Python-Projektdefinition

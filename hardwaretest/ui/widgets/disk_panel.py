@@ -48,7 +48,13 @@ from hardwaretest.tests.fio_runner import (
 	FioRunner,
 	_check_devices_not_mounted,
 )
-from hardwaretest.ui.utils import launch_command_in_terminal, build_klog_command, build_mcelog_command
+from hardwaretest.ui.utils import (
+    launch_command_in_terminal,
+    launch_system_monitor_in_terminal,
+    system_monitor_button_text,
+    build_klog_command,
+    build_mcelog_command,
+)
 from hardwaretest.ui.i18n import language_manager
 from hardwaretest.ui.system_events import system_events
 from hardwaretest.ui.widgets.report_bar import ReportBar, runner_report
@@ -482,7 +488,7 @@ class FileDiskPanel(QWidget):
 		self.result_label = QLabel("")
 		self.result_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-		self.btop_btn = QPushButton("btop starten")
+		self.btop_btn = QPushButton(language_manager.tr(system_monitor_button_text()))
 		self.klog_btn = QPushButton("Kernel-Logs")
 		self.mce_btn = QPushButton("MCE-Logs")
 
@@ -536,7 +542,7 @@ class FileDiskPanel(QWidget):
 
 		self.start_btn.clicked.connect(self.start_test)
 		self.stop_btn.clicked.connect(self.stop_test)
-		self.btop_btn.clicked.connect(self._launch_btop)
+		self.btop_btn.clicked.connect(self._launch_system_monitor)
 		self.klog_btn.clicked.connect(self._launch_klogs)
 		self.mce_btn.clicked.connect(self._launch_mcelog)
 		self.log_signal.connect(self._append_log)
@@ -759,9 +765,14 @@ class FileDiskPanel(QWidget):
 		if selected:
 			self.file_path.setText(selected)
 
-	def _launch_btop(self) -> None:
-		if not launch_command_in_terminal(["btop"], geometry=(110, 44)):
-			self._append_log("btop konnte nicht gestartet werden. Bitte Installation prüfen.")
+	def _launch_system_monitor(self) -> None:
+		binary = launch_system_monitor_in_terminal(geometry=(110, 44))
+		if binary is None:
+			self._append_log(language_manager.tr(
+				"Kein Systemmonitor konnte gestartet werden. Bitte Installation pruefen."
+			))
+		else:
+			self.btop_btn.setText(language_manager.tr(system_monitor_button_text(binary)))
 
 	def _launch_klogs(self) -> None:
 		if not launch_command_in_terminal(build_klog_command()):
@@ -838,7 +849,7 @@ class DeviceDiskPanel(DeviceSelectionMixin, QWidget):
 		self.result_label = QLabel("")
 		self.result_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-		self.btop_btn = QPushButton("btop starten")
+		self.btop_btn = QPushButton(language_manager.tr(system_monitor_button_text()))
 		self.klog_btn = QPushButton("Kernel-Logs")
 		self.mce_btn = QPushButton("MCE-Logs")
 		self.smart_btn = QPushButton("SMART-Info")
@@ -901,7 +912,7 @@ class DeviceDiskPanel(DeviceSelectionMixin, QWidget):
 
 		self.start_btn.clicked.connect(self.start_test)
 		self.stop_btn.clicked.connect(self.stop_test)
-		self.btop_btn.clicked.connect(self._launch_btop)
+		self.btop_btn.clicked.connect(self._launch_system_monitor)
 		self.klog_btn.clicked.connect(self._launch_klogs)
 		self.mce_btn.clicked.connect(self._launch_mcelog)
 		self.smart_btn.clicked.connect(self._show_smart_info)
@@ -1049,9 +1060,14 @@ class DeviceDiskPanel(DeviceSelectionMixin, QWidget):
 		total_bytes = sum(max(1, dev.size_bytes) for dev in devices)
 		return max(60, int(total_bytes / assumed_throughput))
 
-	def _launch_btop(self) -> None:
-		if not launch_command_in_terminal(["btop"], geometry=(110, 44)):
-			self._append_log("btop konnte nicht gestartet werden. Bitte Installation prüfen.")
+	def _launch_system_monitor(self) -> None:
+		binary = launch_system_monitor_in_terminal(geometry=(110, 44))
+		if binary is None:
+			self._append_log(language_manager.tr(
+				"Kein Systemmonitor konnte gestartet werden. Bitte Installation pruefen."
+			))
+		else:
+			self.btop_btn.setText(language_manager.tr(system_monitor_button_text(binary)))
 
 	def _launch_klogs(self) -> None:
 		if not launch_command_in_terminal(build_klog_command()):
@@ -1174,7 +1190,7 @@ class DestructiveDiskPanel(DeviceSelectionMixin, QWidget):
 		self.result_label = QLabel("")
 		self.result_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-		self.btop_btn = QPushButton("btop starten")
+		self.btop_btn = QPushButton(language_manager.tr(system_monitor_button_text()))
 		self.klog_btn = QPushButton("Kernel-Logs")
 		self.mce_btn = QPushButton("MCE-Logs")
 		self.smart_btn = QPushButton("SMART-Info")
@@ -1233,7 +1249,7 @@ class DestructiveDiskPanel(DeviceSelectionMixin, QWidget):
 
 		self.start_btn.clicked.connect(self.start_test)
 		self.stop_btn.clicked.connect(self.stop_test)
-		self.btop_btn.clicked.connect(self._launch_btop)
+		self.btop_btn.clicked.connect(self._launch_system_monitor)
 		self.klog_btn.clicked.connect(self._launch_klogs)
 		self.mce_btn.clicked.connect(self._launch_mcelog)
 		self.smart_btn.clicked.connect(self._show_smart_info)
@@ -1471,9 +1487,14 @@ class DestructiveDiskPanel(DeviceSelectionMixin, QWidget):
 			parts.append(f"{sec} s")
 		return " ".join(parts)
 
-	def _launch_btop(self) -> None:
-		if not launch_command_in_terminal(["btop"], geometry=(110, 44)):
-			self._append_log("btop konnte nicht gestartet werden. Bitte Installation prüfen.")
+	def _launch_system_monitor(self) -> None:
+		binary = launch_system_monitor_in_terminal(geometry=(110, 44))
+		if binary is None:
+			self._append_log(language_manager.tr(
+				"Kein Systemmonitor konnte gestartet werden. Bitte Installation pruefen."
+			))
+		else:
+			self.btop_btn.setText(language_manager.tr(system_monitor_button_text(binary)))
 
 	def _launch_klogs(self) -> None:
 		if not launch_command_in_terminal(build_klog_command()):

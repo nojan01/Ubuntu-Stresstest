@@ -379,3 +379,98 @@ def test_collect_gpu_specs_reports_other_failures():
     errors: list[str] = []
     assert nvidia_report.collect_gpu_specs(run=run, errors=errors) == []
     assert errors and "NVIDIA-SMI has failed" in errors[0]
+
+
+def test_dcgm_leftover_pids_matches_only_diag_processes(tmp_path):
+    from hardwaretest.tests.nvidia_runner import dcgm_leftover_pids
+
+    for pid, name, state in ((10, "nvvs", "S"), (11, "all_reduce_perf", "R"), (12, "bash", "S"),
+                             (13, "nv-hostengine", "S"), (14, "nvvs", "Z")):
+        (tmp_path / str(pid)).mkdir()
+        (tmp_path / str(pid) / "comm").write_text(name + "\n")
+        (tmp_path / str(pid) / "stat").write_text(f"{pid} ({name}) {state} 1 1 1\n")
+    (tmp_path / "self").mkdir()
+    assert dcgm_leftover_pids(str(tmp_path)) == [10, 11]
+
+
+def test_dcgm_stop_sends_sigint_before_terminate():
+    import signal
+
+    class FakeProcess:
+        def __init__(self):
+            self.signals = []
+            self.code = None
+
+        def poll(self):
+            return self.code
+
+        def send_signal(self, sig):
+            self.signals.append(sig)
+            self.code = -2
+
+        def wait(self, timeout=None):
+            return self.code
+
+        def terminate(self):
+            raise AssertionError("SIGTERM must not be needed")
+
+    runner = DcgmDiagnosticRunner(TestParameters(0), [0], 2)
+    runner._process = FakeProcess()
+    runner._terminate_process(1)
+    assert runner._process.signals == [signal.SIGINT]
+
+
+def test_dcgm_abort_cleans_leftovers_and_restarts_dcgm(monkeypatch):
+    from hardwaretest.tests import nvidia_runner
+
+    monkeypatch.setattr(nvidia_runner.privilege, "wrap", lambda cmd, reason="": list(cmd))
+    monkeypatch.setattr(nvidia_runner.shutil, "which", lambda name: "/usr/bin/" + name)
+    runner = DcgmDiagnosticRunner(TestParameters(0), [0], 2, language="de")
+    scans = iter([[3666, 3384], []])
+    runner._find_leftovers = lambda: next(scans)
+    runner._sleep = lambda _s: None
+    runner.leftover_wait_seconds = 0
+    calls = []
+
+    def fake_run(cmd, **_kwargs):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 2 if cmd[0] == "sh" else 0, "", "")
+
+    runner._run_privileged = fake_run
+    lines = runner._cleanup_leftovers()
+    assert calls[0][:2] == ["sh", "-c"] and calls[0][-2:] == ["3666", "3384"]
+    assert calls[1] == ["systemctl", "restart", "nvidia-dcgm"]
+    assert "Prozesse mit SIGKILL beendet." in lines
+    assert "DCGM-Dienst neu gestartet." in lines
+    assert lines[-1] == "Danach keine DCGM-Testprozesse mehr aktiv."
+
+
+def test_dcgm_abort_without_leftovers_does_nothing_privileged():
+    runner = DcgmDiagnosticRunner(TestParameters(0), [0], 2, language="en")
+    runner._find_leftovers = lambda: []
+    runner._run_privileged = lambda *a, **k: (_ for _ in ()).throw(AssertionError("no root call"))
+    assert runner._cleanup_leftovers() == ["No DCGM test processes left."]
+
+
+def test_dcgm_cleanup_waits_for_other_running_diagnosis():
+    runner = DcgmDiagnosticRunner(TestParameters(0), [0], 2, language="en")
+    other = DcgmDiagnosticRunner(TestParameters(0), [1], 2)
+    runner._find_leftovers = lambda: [3384]
+    runner._run_privileged = lambda *a, **k: (_ for _ in ()).throw(AssertionError("no root call"))
+    DcgmDiagnosticRunner._active.add(other)
+    try:
+        assert runner._cleanup_leftovers() == ["Another DCGM diagnosis is still running – cleanup skipped."]
+    finally:
+        DcgmDiagnosticRunner._active.discard(other)
+
+
+def test_dcgm_cleanup_never_runs_while_own_dcgmi_is_alive():
+    class Running:
+        def poll(self):
+            return None
+
+    runner = DcgmDiagnosticRunner(TestParameters(0), [0], 2, language="en")
+    runner._process = Running()
+    runner._find_leftovers = lambda: [3384]
+    runner._run_privileged = lambda *a, **k: (_ for _ in ()).throw(AssertionError("no root call"))
+    assert runner._cleanup_leftovers() == ["dcgmi still running – DCGM test processes are left untouched."]

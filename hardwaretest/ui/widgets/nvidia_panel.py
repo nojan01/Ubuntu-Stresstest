@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import QSignalBlocker, QThread, QTimer, Signal
+from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -43,7 +44,7 @@ from hardwaretest.tests.nvidia_runner import (
 from hardwaretest.ui.i18n import language_manager
 from hardwaretest.ui.report_browser import open_html_report
 from hardwaretest.ui.widgets.video_codec_panel import VideoCodecPanel
-from hardwaretest.ui.widgets.report_bar import ReportBar
+from hardwaretest.ui.widgets.report_bar import ReportBar, runner_report
 from hardwaretest.ui.widgets.worker_lifecycle import connect_finished, release_worker
 
 
@@ -138,6 +139,8 @@ class NvidiaPanel(QWidget):
         self._diag_spec_errors: list[str] = []
         self._diag_meta: dict[str, object] = {}
         self._last_html: Optional[Path] = None
+        self._stress_started_at: Optional[datetime] = None
+        self._stress_parameters: list[tuple[str, str]] = []
 
         self.hint = QLabel(
             "nvidia-smi liefert Inventar- und Gesundheitsdaten. Der GPU-Lasttest läuft auf jeder "
@@ -291,6 +294,10 @@ class NvidiaPanel(QWidget):
         layout.addLayout(top)
         layout.addWidget(self.driver_result)
         layout.addWidget(select_group)
+        # DCGM is the main test; keep it and its result right below the GPU selection
+        # so both are reachable without scrolling on small iLO consoles.
+        layout.addWidget(diag_group)
+        layout.addWidget(result_group, 1)
         layout.addWidget(self.inventory)
         layout.addWidget(monitor_group)
         layout.addWidget(stress_group)
@@ -298,8 +305,6 @@ class NvidiaPanel(QWidget):
             lambda: self._gpus,
             lambda: self._runner is None, self)
         layout.addWidget(self.video_panel)
-        layout.addWidget(diag_group)
-        layout.addWidget(result_group, 1)
         self.output.setMinimumHeight(160)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -570,6 +575,7 @@ class NvidiaPanel(QWidget):
             )
             return
         minutes = self.stress_duration.value()
+        started_at = datetime.now()
         lines: list[str] = []
         try:
             runner = GpuStressRunner(
@@ -584,6 +590,16 @@ class NvidiaPanel(QWidget):
             return
         runner._ui_log_lines = lines
         self._runner = runner
+        self._stress_started_at = started_at
+        tr = language_manager.tr
+        self._stress_parameters = [
+            (tr("Dauer (geplant)"), f"{minutes} min"),
+            (tr("Speicherbelegung"), f"{runner.memory_percent} %"),
+        ]
+        self._stress_parameters += [
+            (f"GPU {gpu.index}", self._format_gpu(gpu))
+            for gpu in self._gpus if gpu.index in indices
+        ]
         self.output.clear()
         self._set_runtime_text(self.result, "⌛ GPU-Lasttest läuft")
         self.result.setStyleSheet("color: #ffb52e; font-size: 14px; font-weight: bold; padding: 4px;")
@@ -648,11 +664,11 @@ class NvidiaPanel(QWidget):
             self._gpus = fresh
             if inventory_changed:
                 self.video_panel.refresh_devices()
-            self.inventory.setPlainText("\n\n".join(self._format_gpu(gpu) for gpu in fresh))
+            self._update_live_view(self.inventory, "\n\n".join(self._format_gpu(gpu) for gpu in fresh))
         selected = set(self._selected_indices())
         visible = [gpu for gpu in fresh if gpu.index in selected]
         if visible:
-            self.telemetry.setPlainText("\n".join(self._format_telemetry(gpu) for gpu in visible))
+            self._update_live_view(self.telemetry, "\n".join(self._format_telemetry(gpu) for gpu in visible))
             self._set_runtime_text(
                 self.monitor_status,
                 "GPU-Liveüberwachung läuft – {count} GPU(s)",
@@ -670,14 +686,47 @@ class NvidiaPanel(QWidget):
     def _telemetry_finished(self, worker=None) -> None:
         release_worker(self, "_telemetry_worker", worker)
 
+    @staticmethod
+    def _update_live_view(widget: QTextEdit, text: str) -> None:
+        if widget.toPlainText() == text:
+            return
+        if widget.verticalScrollBar().isSliderDown() or widget.horizontalScrollBar().isSliderDown():
+            return
+        vertical = widget.verticalScrollBar().value()
+        horizontal = widget.horizontalScrollBar().value()
+        cursor = widget.textCursor()
+        anchor, position = cursor.anchor(), cursor.position()
+        widget.setPlainText(text)
+        cursor = widget.textCursor()
+        end = widget.document().characterCount() - 1
+        cursor.setPosition(min(anchor, end))
+        cursor.setPosition(min(position, end), QTextCursor.MoveMode.KeepAnchor)
+        widget.setTextCursor(cursor)
+        widget.verticalScrollBar().setValue(vertical)
+        widget.horizontalScrollBar().setValue(horizontal)
+
+    def _update_output(self, text: str) -> None:
+        previous = self.output.toPlainText()
+        if text == previous:
+            return
+        bar = self.output.verticalScrollBar()
+        position = bar.value()
+        follow = position == bar.maximum()
+        if text.startswith(previous):
+            cursor = QTextCursor(self.output.document())
+            cursor.movePosition(QTextCursor.MoveOperation.End)
+            cursor.insertText(text[len(previous):])
+        else:
+            self.output.setPlainText(text)
+        bar.setValue(bar.maximum() if follow else position)
+
     def _poll_diagnostic(self) -> None:
         runner = self._runner
         if runner is None:
             self._timer.stop()
             return
         lines = getattr(runner, "_ui_log_lines", [])
-        self.output.setPlainText("\n".join(lines))
-        self.output.verticalScrollBar().setValue(self.output.verticalScrollBar().maximum())
+        self._update_output("\n".join(lines))
         if self.progress.maximum() > 0:  # Lasttest mit fester Dauer; DCGM-Diagnose unbestimmt
             self.progress.setValue(int(runner.progress() * 1000))
         if not runner.is_running() and runner.get_result() is not None:
@@ -906,7 +955,10 @@ class NvidiaPanel(QWidget):
         ]
 
     def _finish_stress(self, runner, result, aborted: bool) -> None:
-        self.output.setPlainText("\n".join(getattr(runner, "_ui_log_lines", [])))
+        lines = list(getattr(runner, "_ui_log_lines", []))
+        if result is not None:
+            lines.extend(f"FEHLER: {error}" for error in result.errors if error not in lines)
+        self._update_output("\n".join(lines))
         self._runner = None
         self.progress.setVisible(False)
         self._set_running(False)
@@ -934,6 +986,13 @@ class NvidiaPanel(QWidget):
                 "{count} Fehlermeldung(en). Details stehen im Protokoll.",
                 count=len(result.errors),
             )
+        elif result is not None and getattr(result, "incomplete", False) and not result.errors:
+            self._set_runtime_text(self.result, "? GPU-Lasttest NICHT VOLLSTÄNDIG")
+            self.result.setStyleSheet("color: #ffb52e; font-size: 14px; font-weight: bold; padding: 4px;")
+            self._set_runtime_text(
+                self.diag_status,
+                "Der Zeitwächter hat den Test beendet; der vollständige Abschluss ist nicht bestätigt.",
+            )
         elif result is not None and result.passed:
             self._set_runtime_text(self.result, "✓ GPU-Lasttest BESTANDEN")
             self.result.setStyleSheet("color: #39d353; font-size: 14px; font-weight: bold; padding: 4px;")
@@ -947,6 +1006,15 @@ class NvidiaPanel(QWidget):
                 "{count} Fehlermeldung(en). Details stehen im Protokoll.",
                 count=errors,
             )
+        report = runner_report(
+            "gpu-cuda", language_manager.tr("GPU-Lasttest"), result,
+            started=self._stress_started_at, parameters=self._stress_parameters,
+            log_text="\n".join(lines), cancelled=aborted,
+        )
+        if not aborted and result is not None and getattr(result, "incomplete", False) and not result.errors:
+            report.status = STATUS_WARNING
+            report.summary = self.diag_status.text()
+        self._last_html = self.report_bar.publish(report)
 
     def _set_running(self, running: bool) -> None:
         self.scan_btn.setEnabled(not running)

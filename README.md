@@ -2,6 +2,35 @@
 
 PySide6-Anwendung zum Starten von Hardware-Stresstests für **PCs, Workstations und Server**. Nutzt bewährte Werkzeuge: `stress-ng`, `Prime95 (mprime)`, `OpenDCDiag`, `fio`. Zielplattformen sind **Ubuntu 24.04 und 26.04 (amd64)** sowie **AlmaLinux/RHEL/Rocky 9 und 10 (x86_64, RPM)**. Andere Distributionen werden nicht zugesichert. Optionale HPE-Smart-Array-Funktionen sind ausdrücklich als **HPE-spezifisch** gekennzeichnet und für normale PCs nicht erforderlich.
 
+### Neu in 0.3.23
+
+- NVIDIA-Testergebnis: Zurückscrollen und Textauswahl bleiben während laufender Tests
+  erhalten; neue Ausgabe wird nur am Ende automatisch verfolgt. Der GPU-Lasttest
+  zeigt auch die konkreten Fehlergründe der Gesamtbewertung (z. B. Prozess-Exitcode
+  oder neue rasdaemon-Hardwarefehler), die nicht in den CUDA-Teilschritten stehen.
+  Nach Testende oder Abbruch wird ein HTML-Bericht mit Parametern, Exit-Code,
+  Fehlergründen und vollständiger Ausgabe in `~/Downloads` gespeichert.
+- NVIDIA-Inventar und Liveüberwachung: Scrollposition und Textauswahl bleiben auch
+  bei laufender Aktualisierung der Messwerte erhalten.
+- NVIDIA-GPU-Lasttest: Der Sicherheits-Zeitwächter wartet nach der eingestellten
+  Dauer bis zu zwei Minuten zusätzlich auf Initialisierung und Abschluss. Endet
+  er durch den Zeitwächter, ist das Ergebnis unvollständig statt ein GPU-Fehler;
+  tatsächlich erkannte Fehler bleiben erhalten.
+- Neuer Tab **PCIe** für die Fehlersuche bei PCIe-Bus-Fehlern: alle PCIe-Geräte mit
+  maximal möglichem und aktuell ausgehandeltem Link (Generation, Lanes), Steckplatz
+  und den AER-Fehlerzählern (korrigierbar, nicht-fatal, fatal) aus sysfs. Weniger
+  Lanes als möglich und korrigierbare Fehler werden gelb, unkorrigierbare rot markiert.
+- „Überwachung starten“ prüft die AER-Zähler alle 5 Sekunden und zeigt neue Fehler je
+  Gerät, während in anderen Tabs Last läuft (GPU, NVMe, Netzwerk, Gesamttest).
+- Gefilterte PCIe-/AER-/DPC-Kernel-Meldungen des aktuellen Starts und HTML-Bericht
+  mit Geräteliste, Fehlerarten und Überwachungsergebnis.
+- AMD-Temperaturen aus `k10temp`/`zenpower` ordnen CCD-Sensoren Sockeln zu und
+  zählen sie in der kompakten Temperaturansicht.
+- Das Wiederaktivieren des Swaps meldet einen Fehler, wenn `swapon` erfolgreich
+  endet, aber tatsächlich kein Swap aktiv ist.
+- Der Systemmonitor-Button bevorzugt TMFMC und nutzt btop als Fallback; xterm
+  hält auf Wunsch die Ausgabe eines Terminaltests nach dessen Ende offen.
+
 ### Neu in 0.3.22
 
 - Vor DCGM-Diagnosen werden die ausgewählten GPU-UUIDs mit `nvidia-smi` und
@@ -594,7 +623,7 @@ Eine vollständige Installations- und Prüfanleitung steht in
 - **Temperatur-Widget** – Pro-Socket-Zusammenfassung (Min/Ø/Max), kompakte Ansicht ab 8+ Sensoren, optimiert für Dual-Socket mit 90+ Cores.
 - **ECC/EDAC-Anzeige** – Korrigierbare und unkorrigierbare Speicherfehler (bei ECC-RAM).
 - **Pass/Fail-Erkennung** – Automatische Bewertung nach jedem Test anhand von 25+ Fehlermustern (fio-Verify, SCSI, HPE RAID).
-- **Kernel-Logs, MCE-Logs, btop** – Direktstart aus der GUI.
+- **Kernel-Logs, MCE-Logs, TMFMC/btop** – Direktstart aus der GUI; TMFMC wird bevorzugt.
 - **Swap deaktivieren** – Ein-Klick-Funktion für echte RAM-Tests.
 
 ### Weitere Features
@@ -619,7 +648,7 @@ pip install -e .
 python -m hardwaretest
 ```
 
-Zusätzlich empfohlen: Prime95 (`~/Prime95/mprime`), btop, lm-sensors, edac-utils, nvme-cli. Auf HPE ProLiant: `ssacli` aus dem [HPE SDR Repository](https://downloads.linux.hpe.com/SDR/project/mcp/).
+Zusätzlich empfohlen: Prime95 (`~/Prime95/mprime`), TMFMC (wird bevorzugt, wenn installiert), btop (Fallback), lm-sensors, edac-utils, nvme-cli. Auf HPE ProLiant: `ssacli` aus dem [HPE SDR Repository](https://downloads.linux.hpe.com/SDR/project/mcp/).
 
 ## Portabler Build ohne Python auf dem Zielsystem
 

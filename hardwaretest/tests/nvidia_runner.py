@@ -2,18 +2,69 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import shutil
+import signal
+import subprocess
 import threading
+import time
 from typing import Callable, Optional, Sequence
 
 from hardwaretest.core import privilege
 from hardwaretest.core import dcgm_health
-from hardwaretest.core.test_runner import BaseTestRunner, TestExecutionError, TestParameters
+from hardwaretest.core.test_runner import BaseTestRunner, TestExecutionError, TestParameters, TestResult
+
+# Prozesse, die der DCGM-Hostengine für eine Diagnose startet. /proc/<pid>/comm ist
+# auf 15 Zeichen gekürzt: all_reduce_perf.bin (NCCL-Test) erscheint als all_reduce_perf.
+DCGM_DIAG_PROCESS_NAMES = ("nvvs", "all_reduce_perf")
+
+# Beendet nur die übergebenen PIDs und nur, solange ihr Name noch passt (keine
+# wiederverwendete PID). Exit 0: sanft beendet, 2: SIGKILL nötig, 3: läuft weiter.
+_CLEANUP_SCRIPT = r'''
+match() { c=$(cat "/proc/$1/comm" 2>/dev/null) || return 1
+  s=$(sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | cut -c1)
+  [ "$s" = Z ] && return 1
+  case "$c" in nvvs|all_reduce_perf) return 0;; esac; return 1; }
+for p in "$@"; do match "$p" && kill -INT "$p" 2>/dev/null; done
+i=0
+while [ $i -lt 10 ]; do
+  alive=; for p in "$@"; do match "$p" && alive=1; done
+  [ -z "$alive" ] && exit 0
+  sleep 1; i=$((i+1))
+done
+for p in "$@"; do match "$p" && kill -KILL "$p" 2>/dev/null; done
+sleep 2
+for p in "$@"; do match "$p" && exit 3; done
+exit 2
+'''
 
 
 def dcgmi_available() -> bool:
     return shutil.which("dcgmi") is not None
+
+
+def dcgm_leftover_pids(proc_root: str = "/proc") -> list[int]:
+    """PIDs laufender DCGM-Diagnoseprozesse (nvvs, NCCL all_reduce_perf)."""
+    pids: list[int] = []
+    try:
+        entries = list(os.scandir(proc_root))
+    except OSError:
+        return pids
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        try:
+            with open(os.path.join(entry.path, "comm"), encoding="utf-8", errors="replace") as handle:
+                name = handle.read().strip()
+            with open(os.path.join(entry.path, "stat"), encoding="utf-8", errors="replace") as handle:
+                state = handle.read().rpartition(")")[2].split()[:1]
+        except OSError:
+            continue
+        if name in DCGM_DIAG_PROCESS_NAMES and state != ["Z"]:
+            pids.append(int(entry.name))
+    return sorted(pids)
 
 
 class DcgmStartCancelled(TestExecutionError):
@@ -21,6 +72,14 @@ class DcgmStartCancelled(TestExecutionError):
 
 
 class DcgmDiagnosticRunner(BaseTestRunner):
+    # dcgmi bricht die Diagnose nur bei SIGINT über den Hostengine ab; SIGTERM
+    # beendet dcgmi allein und lässt nvvs/all_reduce_perf weiterlaufen.
+    interrupt_wait_seconds = 30.0
+    leftover_wait_seconds = 10.0
+    # Laufende Diagnosen dieser App; aufgeräumt wird nur, wenn keine andere mehr läuft.
+    _active: "set[DcgmDiagnosticRunner]" = set()
+    _active_lock = threading.Lock()
+
     def __init__(
         self,
         params: TestParameters,
@@ -51,6 +110,9 @@ class DcgmDiagnosticRunner(BaseTestRunner):
         self._start_cancelled = threading.Event()
         self._cancel_check = cancel_check or (lambda: False)
         self._command_prefix: list[str] = []
+        self._find_leftovers: Callable[[], list[int]] = dcgm_leftover_pids
+        self._run_privileged: Callable[..., subprocess.CompletedProcess] = subprocess.run
+        self._sleep: Callable[[float], None] = time.sleep
         if use_pkexec and not privilege.is_root():
             if privilege.tool() is None:
                 raise TestExecutionError(privilege.missing_text(language))
@@ -94,17 +156,104 @@ class DcgmDiagnosticRunner(BaseTestRunner):
             self._log(line)
         if self._start_cancelled.is_set() or self._cancel_check():
             raise DcgmStartCancelled(text("DCGM-Start abgebrochen.", "DCGM start cancelled."))
-        super().start()
+        with self._active_lock:
+            self._active.add(self)
+        try:
+            super().start()
+        except BaseException:
+            with self._active_lock:
+                self._active.discard(self)
+            raise
 
     def cancel_start(self) -> None:
         self._start_cancelled.set()
 
+    def _terminate_process(self, grace_seconds: float) -> None:
+        process = self._process
+        if process is not None and process.poll() is None and not self._broker_job:
+            with contextlib.suppress(OSError):
+                process.send_signal(signal.SIGINT)
+            try:
+                process.wait(timeout=self.interrupt_wait_seconds)
+                return
+            except subprocess.TimeoutExpired:
+                self._log(dcgm_health._text(
+                    self.language, "dcgmi reagiert nicht auf SIGINT – beende hart.",
+                    "dcgmi does not respond to SIGINT – terminating."))
+        super()._terminate_process(grace_seconds)
+
+    def _cleanup_leftovers(self) -> list[str]:
+        """Beendet nach einem Abbruch verbliebene DCGM-Testprozesse; liefert Protokollzeilen.
+
+        Läuft erst, wenn der eigene dcgmi-Prozess beendet ist, und nur, wenn keine
+        andere DCGM-Diagnose dieser App mehr aktiv ist.
+        """
+        def text(de: str, en: str) -> str:
+            return dcgm_health._text(self.language, de, en)
+        process = self._process
+        if process is not None and process.poll() is None:
+            return [text("dcgmi läuft noch – DCGM-Testprozesse werden nicht angetastet.",
+                         "dcgmi still running – DCGM test processes are left untouched.")]
+        with self._active_lock:
+            others = [runner for runner in self._active if runner is not self]
+        if others:
+            return [text("Eine andere DCGM-Diagnose läuft noch – Aufräumen übersprungen.",
+                         "Another DCGM diagnosis is still running – cleanup skipped.")]
+        deadline = time.monotonic() + self.leftover_wait_seconds
+        pids = self._find_leftovers()
+        while pids and time.monotonic() < deadline:
+            self._sleep(1.0)
+            pids = self._find_leftovers()
+        if not pids:
+            return [text("Keine DCGM-Testprozesse mehr aktiv.", "No DCGM test processes left.")]
+        lines = [text("Noch aktive DCGM-Testprozesse (PID): ", "DCGM test processes still running (PID): ")
+                 + ", ".join(str(pid) for pid in pids)]
+        command = ["sh", "-c", _CLEANUP_SCRIPT, "hardwaretest-dcgm-cleanup", *(str(pid) for pid in pids)]
+        try:
+            result = self._run_privileged(privilege.wrap(command, "DCGM-Testprozesse beenden"),
+                                          capture_output=True, text=True, timeout=60)
+            code = result.returncode
+        except (OSError, subprocess.SubprocessError) as exc:
+            code = -1
+            lines.append(text("Beenden fehlgeschlagen: ", "Termination failed: ") + str(exc))
+        if code == 0:
+            lines.append(text("Prozesse nach SIGINT beendet.", "Processes stopped after SIGINT."))
+        elif code == 2:
+            lines.append(text("Prozesse mit SIGKILL beendet.", "Processes killed with SIGKILL."))
+        elif code == 3:
+            lines.append(text("Prozesse laufen trotz SIGKILL weiter (Treiber blockiert) – Neustart des Systems nötig.",
+                              "Processes survive SIGKILL (blocked in the driver) – system reboot required."))
+        elif code != -1:
+            lines.append(text(f"Beenden fehlgeschlagen (Exit {code}).", f"Termination failed (exit {code})."))
+        if shutil.which("systemctl"):
+            try:
+                restart = self._run_privileged(
+                    privilege.wrap(["systemctl", "restart", "nvidia-dcgm"], "DCGM neu starten"),
+                    capture_output=True, text=True, timeout=90)
+                lines.append(text("DCGM-Dienst neu gestartet." if restart.returncode == 0 else
+                                  f"DCGM-Neustart fehlgeschlagen (Exit {restart.returncode}).",
+                                  "DCGM service restarted." if restart.returncode == 0 else
+                                  f"DCGM restart failed (exit {restart.returncode})."))
+                if restart.returncode == 0:
+                    self._sleep(3.0)  # Hostengine braucht einen Moment bis zur Nachprüfung.
+            except (OSError, subprocess.SubprocessError) as exc:
+                lines.append(text("DCGM-Neustart fehlgeschlagen: ", "DCGM restart failed: ") + str(exc))
+        remaining = self._find_leftovers()
+        lines.append(text("Danach noch aktiv (PID): ", "Still running afterwards (PID): ")
+                     + ", ".join(str(pid) for pid in remaining) if remaining else
+                     text("Danach keine DCGM-Testprozesse mehr aktiv.", "No DCGM test processes left afterwards."))
+        return lines
+
     def stop(self, aborted: bool = False) -> None:
         super().stop(aborted=aborted)
+        with self._active_lock:
+            self._active.discard(self)
         if not aborted:
             return
         def text(de: str, en: str) -> str:
             return dcgm_health._text(self.language, de, en)
+        for line in self._cleanup_leftovers():
+            self._log(line)
         self.post_check_lines = [text("Prüfung nach Abbruch:", "Check after cancellation:")]
         try:
             uuids, details = dcgm_health.check(self.gpu_indices, self.language)
@@ -137,6 +286,8 @@ class DcgmDiagnosticRunner(BaseTestRunner):
                 self._log(stripped)
             self._check_line_for_errors(stripped)
         self._process.wait()
+        with self._active_lock:
+            self._active.discard(self)
         for text in self.report_lines(self.language):
             self._log(text)
         self._finalize_result()
@@ -424,8 +575,20 @@ def cuda_driver_available() -> bool:
     return True
 
 
+class GpuStressIncompleteResult(TestResult):
+    incomplete = True
+
+    @property
+    def status_text(self) -> str:
+        return super().status_text if self.errors else "NICHT VOLLSTÄNDIG GEPRÜFT"
+
+
 class GpuStressRunner(BaseTestRunner):
     """GPU-Lasttest (Rechenlast + VRAM-Muster) über die CUDA-Treiber-API."""
+
+    # CUDA-Initialisierung und das Ende des letzten Prüfzyklus liegen außerhalb
+    # der im Worker gemessenen Lastzeit; beim Timeout bleibt das Ergebnis negativ.
+    watchdog_slack_seconds = 120
 
     def __init__(
         self,
@@ -439,6 +602,31 @@ class GpuStressRunner(BaseTestRunner):
         super().__init__(params, log_fn=log_fn)
         self.gpu_indices = sorted(set(int(index) for index in gpu_indices))
         self.memory_percent = memory_percent
+        self._watchdog_terminated = False
+
+    def start(self) -> None:
+        self._watchdog_terminated = False
+        super().start()
+
+    def _terminate_process(self, grace_seconds: float) -> None:
+        if (threading.current_thread() is self._watchdog_thread
+                and self._process is not None and self._process.poll() is None):
+            self._watchdog_terminated = True
+        super()._terminate_process(grace_seconds)
+
+    def _build_result(self) -> None:
+        had_output_errors = bool(self._collected_errors)
+        super()._build_result()
+        result = self._result
+        if (result is None or self._aborted or not self._watchdog_terminated
+                or result.exit_code not in (-signal.SIGTERM, 128 + signal.SIGTERM)):
+            return
+        if not had_output_errors:
+            synthetic = f"Prozess beendet mit Exit-Code {result.exit_code}"
+            result.errors[:] = [error for error in result.errors if error != synthetic]
+        result.passed = False
+        result.warnings.append("GPU-Lasttest durch Zeitwächter beendet; Abschluss nicht bestätigt.")
+        self._result = GpuStressIncompleteResult(**vars(result))
 
     def build_command(self) -> list[str]:
         import sys

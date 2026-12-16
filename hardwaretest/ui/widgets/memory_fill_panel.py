@@ -50,6 +50,7 @@ from hardwaretest.ui.widgets.worker_lifecycle import connect_finished, release_w
 # ---------------------------------------------------------------------------
 
 class _SwapWorker(QThread):
+    reserved_gate: Optional[int] = None
     finished_ok = Signal()
     failed = Signal(str)
 
@@ -59,7 +60,7 @@ class _SwapWorker(QThread):
 
     def run(self) -> None:
         try:
-            disable_swap(password=self._password)
+            disable_swap(password=self._password, reserved_gate=self.reserved_gate)
             self.finished_ok.emit()
         except Exception as exc:
             self.failed.emit(str(exc))
@@ -274,6 +275,9 @@ class MemoryFillPanel(QWidget):
             self._reservation = None
 
     def start_test(self) -> None:
+        if self._swap_worker is not None:
+            self._append_log("Bitte das Ende der Swap-Deaktivierung abwarten.")
+            return
         if self.runner and self.runner.is_running():
             return
         self._refresh_system_info(update_memory_value=False)
@@ -309,29 +313,9 @@ class MemoryFillPanel(QWidget):
                 self.start_btn.setEnabled(False)
                 self.progress.setText(language_manager.tr("Swap wird deaktiviert …"))
                 return
-            if not self._confirm_start_with_swap():
-                return
+            self._append_log("RAM-Fülltest abgebrochen. Swap ist weiterhin aktiv.")
+            return
         self._launch_runner()
-
-    def _confirm_start_with_swap(self) -> bool:
-        """Swap konnte nicht deaktiviert werden – Nutzer fragen, ob trotzdem gestartet wird."""
-        answer = QMessageBox.question(
-            self,
-            language_manager.tr("Swap noch aktiv"),
-            language_manager.tr(
-                "Swap konnte nicht deaktiviert werden.\n\n"
-                "Der Test koennte auf die Festplatte ausweichen und "
-                "unzuverlaessige Ergebnisse liefern.\n\n"
-                "Trotzdem starten?"
-            ),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if answer != QMessageBox.StandardButton.Yes:
-            self._append_log("Test abgebrochen – Swap ist noch aktiv.")
-            return False
-        self._append_log("⚠ WARNUNG: Test startet mit aktivem Swap!")
-        return True
 
     def _launch_runner(self) -> None:
         if self._reservation is None and not getattr(self, "can_start", lambda: True)():
@@ -482,7 +466,7 @@ class MemoryFillPanel(QWidget):
             pass  # auto-Modus beibehalten
 
         # Swap-Button Status
-        self.swap_btn.setEnabled(info.swap_enabled)
+        self.swap_btn.setEnabled(info.swap_enabled and self._swap_worker is None)
         if not info.swap_enabled:
             self.swap_btn.setText(language_manager.tr("Swap bereits deaktiviert"))
         else:
@@ -566,11 +550,13 @@ class MemoryFillPanel(QWidget):
             self._append_log("Swap-Deaktivierung abgebrochen (kein Passwort).")
             return False
 
+        self.start_btn.setEnabled(False)
         self.swap_btn.setEnabled(False)
         self.swap_btn.setText(language_manager.tr("Swap wird deaktiviert …"))
         self._append_log("Swap-Deaktivierung laeuft (Hintergrund-Thread) \u2026")
 
         worker = _SwapWorker(password=password, parent=self)
+        worker.reserved_gate = self._reservation
         self._swap_worker = worker
         worker.finished_ok.connect(self._on_swap_done)
         worker.failed.connect(self._on_swap_failed)
@@ -580,6 +566,9 @@ class MemoryFillPanel(QWidget):
 
     def _disable_swap(self) -> None:
         """Manueller Swap-Button: deaktiviert Swap im Hintergrund-Thread."""
+        if self.runner and self.runner.is_running():
+            self._append_log("Vor dem Deaktivieren von Swap bitte den laufenden Test beenden.")
+            return
         self._refresh_system_info(update_memory_value=False)
         self._disable_swap_async(warn_unsafe=True)
 
@@ -603,18 +592,17 @@ class MemoryFillPanel(QWidget):
         self._refresh_system_info(update_memory_value=False)
         if self._start_after_swap:
             self._reset_pending_start()
-            if self._confirm_start_with_swap():
-                self._launch_runner()
+            self.result_label.setText("RAM-Fülltest abgebrochen. Swap konnte nicht deaktiviert werden.")
             return
         QMessageBox.warning(
             self,
             "Swap-Deaktivierung",
-            f"Swap konnte nicht deaktiviert werden:\n{error_msg}\n\n"
-            "Manuell ausfuehren: sudo swapoff -a",
+            f"Swap konnte nicht deaktiviert werden:\n{error_msg}",
         )
 
     def _on_swap_worker_finished(self, worker=None) -> None:
         if release_worker(self, "_swap_worker", worker):
+            self.start_btn.setEnabled(not (self.runner and self.runner.is_running()))
             self._reset_pending_start()
             self._release_reservation()
             self._refresh_system_info(update_memory_value=False)

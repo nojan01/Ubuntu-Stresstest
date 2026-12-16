@@ -31,12 +31,13 @@ from hardwaretest.core.block_disks import (
 from hardwaretest.core.nvme import NvmeDevice, list_nvme_devices, read_nvme_smart
 from hardwaretest.core import report as hwreport
 from hardwaretest.core.root_broker import RootBroker
-from hardwaretest.core.system_info import check_swapoff_safe, read_system_info
+from hardwaretest.core.system_info import check_swapoff_safe, read_system_info, swapoff_error
 from hardwaretest.core.test_runner import BaseTestRunner, TestParameters
 from hardwaretest.tests.network import NetworkRunner, invalid_measurements, threshold_failures
 from hardwaretest.tests.fio_runner import FioDiskFullReadRunner, FioNvmeFullReadRunner
 from hardwaretest.tests.memory_fill import MemoryFillRunner
 from hardwaretest.tests.memory_fill_guard import ram_fill_lock
+from hardwaretest.tests.memory_fill_policy import stress_memory_limit_mb
 from hardwaretest.tests.opendcdiag import (
     OpenDcDiagRunner,
     default_opendcdiag_path,
@@ -651,10 +652,11 @@ class TestPlanExecutor:
             return self._skipped("ram", "stress-ng ist nicht installiert.")
         info = read_system_info()
         workers = max(1, min(info.logical_cpu_cores, 8))
-        memory = max(
-            64 * 1024 * 1024,
-            int(info.available_memory_bytes * max(1, min(self.config.ram_percent, 90)) / 100),
-        )
+        limit = stress_memory_limit_mb(info.available_memory_bytes >> 20)
+        if limit < 64:
+            return self._skipped("ram", "Zu wenig verfügbarer RAM für Test und Systemreserve.")
+        percent = max(1, min(self.config.ram_percent, 80))
+        memory = min(limit << 20, max(64 << 20, info.available_memory_bytes * percent // 100))
         runner = StressNgRunner(
             TestParameters(
                 self.config.ram_seconds,
@@ -708,7 +710,7 @@ class TestPlanExecutor:
                 return self._instant_result("ram_fill", STATUS_FAILED, "swapoff fehlgeschlagen.", [str(exc)])
             if proc.returncode != 0:
                 return self._instant_result("ram_fill", STATUS_FAILED, "swapoff fehlgeschlagen.",
-                                            [(proc.stderr or proc.stdout or "").strip()])
+                                            [swapoff_error(proc.returncode, proc.stderr or proc.stdout)])
             details.append("$ swapoff -a  (" + ", ".join(devices) + ")")
             info = read_system_info()
         if info.swap_enabled:

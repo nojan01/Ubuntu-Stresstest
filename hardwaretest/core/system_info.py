@@ -15,6 +15,8 @@ import psutil
 
 from hardwaretest.core import distro
 from hardwaretest.core import privilege
+from hardwaretest.tests.memory_fill_guard import ram_fill_lock
+from hardwaretest.tests.memory_fill_policy import DEFAULT_RESERVE_MB
 
 
 # ---------------------------------------------------------------------------
@@ -372,7 +374,7 @@ def read_system_info() -> SystemInfo:
     return SystemInfo(
         total_memory_bytes=int(vm.total),
         available_memory_bytes=int(vm.available),
-        swap_enabled=swap.total > 0 and swap.percent < 100,
+        swap_enabled=swap.total > 0,
         logical_cpu_cores=logical,
         physical_cpu_cores=physical,
         swap_used_bytes=int(swap.used),
@@ -486,35 +488,16 @@ def _active_swap_devices() -> List[str]:
 
 
 def check_swapoff_safe(info: "SystemInfo") -> Tuple[bool, str]:
-    """Check whether ``swapoff -a`` can run without freezing the system.
-
-    Returns ``(safe, message)``.  *safe* is ``False`` when the amount of
-    data currently stored in swap exceeds the available RAM – in that
-    scenario the kernel would have to evict caches or OOM-kill processes
-    which typically freezes Ubuntu Server 24.04 + XFCE4 desktops.
-    """
-    if info.swap_used_bytes == 0:
-        return True, "Swap ist leer – kann sicher deaktiviert werden."
-
-    swap_used_mb = info.swap_used_bytes / (1024 * 1024)
-    avail_mb = info.available_memory_bytes / (1024 * 1024)
-    # Leave a safety margin of 15 % so the desktop doesn't starve.
-    safe_headroom = int(avail_mb * 0.85)
-
-    if swap_used_mb > safe_headroom:
+    """Keep enough memory for swapped pages, the desktop and kernel overhead."""
+    available = info.available_memory_bytes
+    reserve = max(DEFAULT_RESERVE_MB << 20, (available + 4) // 5)
+    if available < info.swap_used_bytes + reserve:
         return False, (
-            f"Swap enthaelt {swap_used_mb:.0f} MB Daten, aber nur "
-            f"{avail_mb:.0f} MB RAM sind frei (sicherer Spielraum: "
-            f"{safe_headroom} MB).\n"
-            "Das Deaktivieren wuerde das System einfrieren.\n\n"
-            "Bitte zuerst Anwendungen beenden um RAM freizugeben,\n"
-            "oder manuell in einem TTY ausfuehren: sudo swapoff -a"
+            f"Zu wenig RAM zum Deaktivieren von Swap. Verfügbar: {available >> 20} MiB, "
+            f"Swap belegt: {info.swap_used_bytes >> 20} MiB, Reserve: {reserve >> 20} MiB.\n"
+            "Bitte laufende Tests beenden und Speicher freigeben."
         )
-
-    return True, (
-        f"Swap enthaelt {swap_used_mb:.0f} MB – genug freier RAM "
-        f"({avail_mb:.0f} MB) verfuegbar."
-    )
+    return True, "Ausreichend RAM für die aktuellen Swap-Daten und die Systemreserve."
 
 
 def needs_password_for_swap() -> bool:
@@ -567,7 +550,16 @@ def _build_swapoff_cmd(*, password: Optional[str] = None
     return [*privilege.command_prefix("Swap deaktivieren"), swapoff_path, "-a"], None
 
 
-def disable_swap(*, password: Optional[str] = None) -> None:
+def disable_swap(*, password: Optional[str] = None, reserved_gate: Optional[int] = None) -> None:
+    """Exclude tests across all instances, including during password entry."""
+    with ram_fill_lock(reserved_gate):
+        safe, message = check_swapoff_safe(read_system_info())
+        if not safe:
+            raise RuntimeError(message)
+        _disable_swap_locked(password)
+
+
+def _disable_swap_locked(password: Optional[str]) -> None:
     """Disable swap – runs **synchronously** (call from a worker thread!).
 
     When *password* is given it is piped to ``sudo -S``.  Otherwise the
@@ -593,14 +585,20 @@ def disable_swap(*, password: Optional[str] = None) -> None:
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(
             "Swap-Deaktivierung: Zeitlimit ueberschritten. "
-            "Bitte manuell ausfuehren: sudo swapoff -a"
+            "Bitte Swap-Status und verfügbaren Speicher prüfen."
         ) from exc
 
     if proc.returncode != 0:
-        stderr = proc.stderr.strip()
-        raise RuntimeError(
-            f"swapoff fehlgeschlagen (exit {proc.returncode}): {stderr}"
-        )
+        raise RuntimeError(swapoff_error(proc.returncode, proc.stderr))
+    if _active_swap_devices():
+        raise RuntimeError("Swap ist nach dem Deaktivieren weiterhin aktiv.")
+
+
+def swapoff_error(code: int, stderr: str = "") -> str:
+    if code in (-9, 137):
+        return ("Swap-Deaktivierung wurde beendet (SIGKILL). Mögliche Ursache: Speichermangel. "
+                "Bitte Tests beenden, Speicher freigeben und den Swap-Status prüfen.")
+    return (stderr or "").strip() or f"swapoff fehlgeschlagen (Exit-Code {code})."
 
 
 def disable_swap_with_password(password: str) -> None:

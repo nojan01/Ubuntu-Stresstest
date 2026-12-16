@@ -2,9 +2,20 @@
 
 PySide6-Anwendung zum Starten von Hardware-Stresstests für **PCs, Workstations und Server**. Nutzt bewährte Werkzeuge: `stress-ng`, `Prime95 (mprime)`, `OpenDCDiag`, `fio`. Zielplattformen sind **Ubuntu 24.04 und 26.04 (amd64)** sowie **AlmaLinux/RHEL/Rocky 9 und 10 (x86_64, RPM)**. Andere Distributionen werden nicht zugesichert. Optionale HPE-Smart-Array-Funktionen sind ausdrücklich als **HPE-spezifisch** gekennzeichnet und für normale PCs nicht erforderlich.
 
-### Neu in 0.3.27
+### Neu in 0.3.28
 
-[Downloads und SHA-256-Prüfsummen für 0.3.27](https://github.com/nojan01/Ubuntu-Stresstest/releases/tag/v0.3.27)
+[Downloads und SHA-256-Prüfsummen für 0.3.28](https://github.com/nojan01/Ubuntu-Stresstest/releases/tag/v0.3.28)
+
+- Das Deaktivieren von Swap und der Start eines Lasttests schließen sich auch
+  über mehrere Hardwaretest-Fenster hinweg aus. Bei einem Fehler startet der
+  RAM-Fülltest nicht mehr mit aktivem Swap.
+- RAM- und kombinierte CPU/RAM-Tests verwenden standardmäßig 70 % des verfügbaren
+  RAM. Für das System bleiben im Budget mindestens 20 % und mindestens 2 GiB
+  reserviert. Vor dem Start wird der verfügbare Speicher erneut geprüft.
+- Bei SIGKILL weist die Anwendung auf möglichen Speichermangel hin. Den Test
+  beenden und den Swap-Status prüfen, bevor ein neuer Versuch gestartet wird.
+
+### Neu in 0.3.27
 
 - Der Passwortdialog startet mit der gebündelten OpenSSL-Bibliothek, auch wenn
   sudo den Bibliothekspfad entfernt. Das behebt den Fehler beim Deaktivieren
@@ -528,7 +539,7 @@ Mitgeliefertes OpenDCDiag: Apache License 2.0, siehe `vendor/opendcdiag/LICENSE`
 
 ### Variante A – Debian-Paket (empfohlen)
 
-Für die Installation wird nur die Datei `hardwaretest_0.3.27_amd64.deb` benötigt.
+Für die Installation wird nur die Datei `hardwaretest_0.3.28_amd64.deb` benötigt.
 
 1. Die DEB-Datei herunterladen.
 2. Im Dateimanager doppelt anklicken und im Paketinstallationsprogramm
@@ -557,7 +568,7 @@ Ein zusätzliches Installationsskript gehört nicht zur DEB-Auslieferung.
 
 ```bash
 sudo dnf install -y epel-release          # stress-ng, btop, fastfetch liegen in EPEL
-sudo dnf install -y ./hardwaretest-0.3.27-1.x86_64.rpm
+sudo dnf install -y ./hardwaretest-0.3.28-1.x86_64.rpm
 ```
 
 dnf installiert die nativen Abhängigkeiten automatisch. Die sudoers-Regeln
@@ -572,8 +583,8 @@ Das AppImage enthält ebenfalls Python, PySide6 und alle Python-Module. Es kann
 ohne Installation einer Python-Laufzeit gestartet werden:
 
 ```bash
-chmod +x Hardwaretest-0.3.27-x86_64.AppImage
-./Hardwaretest-0.3.27-x86_64.AppImage
+chmod +x Hardwaretest-0.3.28-x86_64.AppImage
+./Hardwaretest-0.3.28-x86_64.AppImage
 ```
 
 Native Diagnoseprogramme müssen auf der jeweiligen Distribution weiterhin über
@@ -585,7 +596,7 @@ deren Paketverwaltung installiert werden. Das AppImage wird mit
 #### 1. Zip entpacken nach `/opt/hardwaretest`
 
 ```bash
-sudo unzip Hardwaretest-v0.3.27.zip -d /opt/hardwaretest
+sudo unzip Hardwaretest-v0.3.28.zip -d /opt/hardwaretest
 ```
 
 ### 2. In das Verzeichnis wechseln

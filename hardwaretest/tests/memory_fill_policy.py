@@ -10,6 +10,11 @@ def minimum_reserve_mb(total_mb: int) -> int:
     return max(DEFAULT_RESERVE_MB, min(16384, max(0, total_mb) // 50))
 
 
+def stress_memory_limit_mb(available_mb: int) -> int:
+    """Reserve at least 2 GiB and 20% of available RAM for the system."""
+    return max(0, available_mb - max(DEFAULT_RESERVE_MB, (available_mb + 4) // 5))
+
+
 class MemoryBudget(NamedTuple):
     target_mb: int
     workers: int

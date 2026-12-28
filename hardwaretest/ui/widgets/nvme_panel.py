@@ -32,6 +32,7 @@ from hardwaretest.core.nvme import (
     is_self_test_in_progress_error,
     list_nvme_devices,
     nvme_available,
+    run_nvme_local,
     read_nvme_smart,
     read_nvme_self_test_status,
     start_nvme_self_test,
@@ -960,7 +961,7 @@ class NvmePanel(QWidget):
     def _nvme_run(self, command, **kwargs):
         """nvme-cli direkt als root oder über eine gemeinsame Root-Sitzung."""
         if privilege.is_root() or privilege.tool() is None:
-            return subprocess.run(command, **kwargs)
+            return run_nvme_local(command, **kwargs)
         if self._nvme_session is None:
             self._nvme_session = RootBroker(reason=language_manager.tr("NVMe-Informationen lesen"))
         return self._nvme_session.run(command, **kwargs)

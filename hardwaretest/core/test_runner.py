@@ -230,7 +230,7 @@ class BaseTestRunner:
         # Avoid Python callbacks between fork and exec in a threaded Qt process.
         if not shutil.which(cmd[0]):
             raise FileNotFoundError(cmd[0])
-        env = system_tool_env() if cmd[0] == "fio" else None
+        env = system_tool_env() if cmd[0] == "fio" or "stress-ng" in cmd else None
         if os.path.isfile("/usr/bin/setpriv"):
             cmd = ["/usr/bin/setpriv", "--pdeathsig", "TERM", "--", *cmd]
         self._process = subprocess.Popen(

@@ -23,9 +23,9 @@ def _patch(monkeypatch, responses):
         rc, out = responses["sat" if "sat" in cmd else "plain"]
         return subprocess.CompletedProcess(cmd, rc, stdout=out, stderr="")
 
-    monkeypatch.setattr(system_info.shutil, "which", lambda n: "/usr/sbin/smartctl")
+    monkeypatch.setattr(system_info.shutil, "which", lambda n, *, path=None: "/usr/sbin/smartctl")
     monkeypatch.setattr(system_info.subprocess, "run", fake_run)
-    monkeypatch.setattr(block_disks.shutil, "which", lambda n: "/usr/sbin/smartctl")
+    monkeypatch.setattr(block_disks.shutil, "which", lambda n, *, path=None: "/usr/sbin/smartctl")
     return calls, fake_run
 
 

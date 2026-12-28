@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 import json
 import re
 import shutil
 import subprocess
 from typing import Callable, Optional, Sequence
+
+
+from hardwaretest.core.paths import system_tool_env
 
 
 @dataclass(frozen=True)
@@ -74,8 +78,18 @@ class NvmeSelfTestStatus:
 RunCommand = Callable[..., subprocess.CompletedProcess[str]]
 
 
+_NVME_DIRS = ("/usr/sbin", "/sbin", "/usr/bin", "/bin")
+
+
 def nvme_available() -> bool:
-    return shutil.which("nvme") is not None
+    return bool(shutil.which("nvme") or shutil.which("nvme", path=os.pathsep.join(_NVME_DIRS)))
+
+
+def run_nvme_local(command, **kwargs):
+    """Use system libraries and include sbin without changing the GUI or broker environment."""
+    env = system_tool_env()
+    env["PATH"] = os.pathsep.join((*_NVME_DIRS, env.get("PATH") or os.defpath))
+    return subprocess.run(command, env=env, **kwargs)
 
 
 def controller_path(path: str) -> str:
@@ -86,7 +100,7 @@ def controller_path(path: str) -> str:
     return match.group(1)
 
 
-def list_nvme_devices(run: RunCommand = subprocess.run) -> list[NvmeDevice]:
+def list_nvme_devices(run: RunCommand = run_nvme_local) -> list[NvmeDevice]:
     """Discover NVMe namespaces without requiring privileged access."""
     if not nvme_available():
         return []
@@ -103,6 +117,8 @@ def list_nvme_devices(run: RunCommand = subprocess.run) -> list[NvmeDevice]:
     devices: list[NvmeDevice] = []
     for entry in payload.get("Devices", []):
         path = str(entry.get("DevicePath", "")).strip()
+        if re.fullmatch(r"nvme[0-9]+n[0-9]+", path):
+            path = "/dev/" + path
         try:
             ctrl = controller_path(path)
         except ValueError:
@@ -146,7 +162,7 @@ def parse_smart_log(device: str, raw_json: str) -> NvmeHealth:
 def read_nvme_smart(
     device: str,
     command_prefix: Sequence[str] = (),
-    run: RunCommand = subprocess.run,
+    run: RunCommand = run_nvme_local,
 ) -> NvmeHealth:
     """Read SMART/health data. ``command_prefix`` can be ``("pkexec",)``."""
     ctrl = controller_path(device)
@@ -177,7 +193,7 @@ def start_nvme_self_test(
     device: str,
     test_type: str,
     command_prefix: Sequence[str] = (),
-    run: RunCommand = subprocess.run,
+    run: RunCommand = run_nvme_local,
 ) -> None:
     """Start a non-destructive NVMe device self-test (short or extended)."""
     if test_type not in {"short", "extended"}:
@@ -235,7 +251,7 @@ def parse_self_test_status(raw_json: str) -> NvmeSelfTestStatus:
 def read_nvme_self_test_status(
     device: str,
     command_prefix: Sequence[str] = (),
-    run: RunCommand = subprocess.run,
+    run: RunCommand = run_nvme_local,
 ) -> NvmeSelfTestStatus:
     """Read current self-test progress without starting a new test."""
     ctrl = controller_path(device)

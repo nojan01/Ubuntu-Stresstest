@@ -44,7 +44,7 @@ ist eine ältere Alternative für den Quellcode.
 
 | Anforderung           | Wert                                                |
 |-----------------------|-----------------------------------------------------|
-| Betriebssystem        | Ubuntu 22.04 / 24.04 / 26.04, Debian, FunOS 24.04.4 |
+| Betriebssystem        | Ubuntu 22.04 / 24.04 / 26.04, Debian 13 (Trixie), FunOS 24.04.4 |
 | Architektur           | x86_64 (64-Bit)                                     |
 | Rechte                | `sudo` (für APT-Pakete und Systemintegration)       |
 | Python                | Im DEB eingebettet; keine separate Installation nötig |
@@ -59,7 +59,7 @@ ist eine ältere Alternative für den Quellcode.
 
 ## 2. Installation per .deb-Paket (empfohlen)
 
-1. `hardwaretest_0.3.29_amd64.deb` herunterladen.
+1. `hardwaretest_0.3.32_amd64.deb` herunterladen.
 2. Die Datei im Dateimanager doppelt anklicken.
 3. Im Paketinstallationsprogramm **Installieren** wählen und das
    Administratorkennwort eingeben.

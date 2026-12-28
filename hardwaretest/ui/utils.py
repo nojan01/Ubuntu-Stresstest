@@ -205,10 +205,26 @@ def _has_journalctl() -> bool:
     return os.path.isdir("/run/log/journal") or os.path.isdir("/var/log/journal")
 
 
+def _follow_kernel_journal(*filters: str) -> List[str]:
+    """Probe access inside the terminal so journal I/O never blocks the GUI."""
+    journal = shutil.which("journalctl", path="/usr/bin:/bin") or "journalctl"
+    command = [journal, "--no-pager", "-k", "-n", "50", "-f", *filters]
+    sudo = shutil.which("sudo", path="/usr/bin:/bin")
+    if os.geteuid() == 0 or not sudo or not os.path.isabs(journal):
+        return command
+    # Probe an unfiltered record. An empty MCE result is normal on healthy hosts.
+    script = (
+        'sudo_bin=$1; shift; '
+        'if [ -n "$("$1" --no-pager -q -k -n 1 -o json)" ]; then exec "$@"; fi; '
+        'exec "$sudo_bin" -- "$@"'
+    )
+    return ["/bin/sh", "-c", script, "hardwaretest-journal", sudo, *command]
+
+
 def build_klog_command() -> List[str]:
     """Return the best available command to follow kernel logs live."""
     if _has_journalctl():
-        return ["journalctl", "-kf"]
+        return _follow_kernel_journal()
     # dmesg -w (follow mode) – verfuegbar ab Linux 3.5
     if shutil.which("dmesg"):
         return ["dmesg", "-w"]
@@ -223,7 +239,7 @@ def build_klog_command() -> List[str]:
 def build_mcelog_command() -> List[str]:
     """Return the best available command to follow MCE kernel messages live."""
     if _has_journalctl():
-        return ["journalctl", "-kf", "-g", "MCE"]
+        return _follow_kernel_journal("-g", "[Mm][Cc][Ee]")
     # Ohne systemd: dmesg -w | grep oder tail -f | grep
     # Muss als bash -c laufen wegen der Pipe
     if shutil.which("dmesg"):

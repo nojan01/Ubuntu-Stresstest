@@ -527,13 +527,17 @@ def sudo_nopasswd_covers(listing: str, command_path: str) -> bool:
     return False
 
 
+# Desktop-Sitzungen enthalten insbesondere unter Debian oft kein sbin.
+_ADMIN_PATH = "/usr/sbin:/sbin:/usr/bin:/bin"
+
+
 def _build_swapoff_cmd(*, password: Optional[str] = None
                        ) -> Tuple[List[str], Optional[str]]:
     """Build the swapoff command list and optional stdin input.
 
     Returns ``(cmd, stdin_data)``.
     """
-    swapoff_path: Optional[str] = shutil.which("swapoff")
+    swapoff_path: Optional[str] = shutil.which("swapoff", path=_ADMIN_PATH)
     if not swapoff_path:
         raise FileNotFoundError("swapoff nicht gefunden.")
 
@@ -613,7 +617,7 @@ def _build_swapon_cmd(*, password: Optional[str] = None
     Returns ``(cmd, stdin_data)``.  Re-enables all swap devices listed in
     ``/etc/fstab`` via ``swapon -a``.
     """
-    swapon_path: Optional[str] = shutil.which("swapon")
+    swapon_path: Optional[str] = shutil.which("swapon", path=_ADMIN_PATH)
     if not swapon_path:
         raise FileNotFoundError("swapon nicht gefunden.")
 
@@ -811,7 +815,7 @@ def read_smart_info(device: str) -> SmartInfo:
 
     Benoetigt root/sudo fuer direkte Geraetezugriffe.
     """
-    smartctl = shutil.which("smartctl")
+    smartctl = shutil.which("smartctl", path=_ADMIN_PATH)
     if not smartctl:
         return SmartInfo(device=device, healthy=None,
                          error=f"smartctl nicht gefunden ({distro.install_command('smartmontools')})")

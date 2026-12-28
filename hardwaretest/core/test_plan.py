@@ -28,7 +28,7 @@ from hardwaretest.core.nvidia import inspect_linux_nvidia, list_nvidia_gpus
 from hardwaretest.core.block_disks import (
     BlockDisk, list_block_disks, read_disk_smart, smart_lines, smart_regressions, smartctl_available,
 )
-from hardwaretest.core.nvme import NvmeDevice, list_nvme_devices, read_nvme_smart
+from hardwaretest.core.nvme import NvmeDevice, list_nvme_devices, nvme_available, read_nvme_smart, run_nvme_local
 from hardwaretest.core import report as hwreport
 from hardwaretest.core.root_broker import RootBroker
 from hardwaretest.core.system_info import check_swapoff_safe, read_system_info, swapoff_error
@@ -767,7 +767,7 @@ class TestPlanExecutor:
     def _run_nvme(self) -> TestPlanStepResult:
         started = time.monotonic()
         started_at = _now()
-        if not shutil.which("nvme"):
+        if not nvme_available():
             return self._skipped("nvme", "nvme-cli ist nicht installiert.")
         devices = list_nvme_devices()
         if self.config.nvme_devices:
@@ -832,7 +832,7 @@ class TestPlanExecutor:
         return selected
 
     def _run_nvme_read(self) -> TestPlanStepResult:
-        if not shutil.which("fio") or not shutil.which("nvme"):
+        if not shutil.which("fio") or not nvme_available():
             return self._skipped("nvme_read", "fio oder nvme-cli ist nicht installiert.")
         if not self.config.nvme_devices:
             return self._instant_result("nvme_read", STATUS_FAILED,
@@ -1215,6 +1215,8 @@ class TestPlanExecutor:
     def _nvme_run(self, command, **kwargs):
         """SMART-Abfragen über die zu Beginn autorisierte Root-Sitzung."""
         if self._root is None:
+            if command[0] == "nvme":
+                return run_nvme_local(command, **kwargs)
             return subprocess.run(command, **kwargs)
         return self._root.run(command, **kwargs)
 

@@ -634,11 +634,12 @@ class NetworkPanel(QWidget):
         adapter = self._selected_adapter()
         idle = self._ethtool_worker is None and not (self.runner and self.runner.is_running())
         physical = adapter is not None and adapter.bus_address != "virtual"
-        available = shutil.which("ethtool") is not None and (privilege.is_root() or privilege.tool() is not None)
+        installed = network.ethtool_path() is not None
+        available = installed and (privilege.is_root() or privilege.tool() is not None)
         for widget in (self.selftest_btn, self.selftest_offline, self.module_btn):
             widget.setEnabled(idle and physical and available)
         tip = ""
-        if shutil.which("ethtool") is None:
+        if not installed:
             tip = language_manager.tr("ethtool ist nicht installiert.")
         elif not physical:
             tip = language_manager.tr("Bitte einen physischen Adapter auswählen.")
@@ -659,6 +660,8 @@ class NetworkPanel(QWidget):
 
     def _ethtool_run(self, command, **kwargs):
         if privilege.is_root() or privilege.tool() is None:
+            if command[0] == "ethtool":
+                return network.run_ethtool_local(command, **kwargs)
             return subprocess.run(command, **kwargs)
         if self._root_session is None:
             self._root_session = RootBroker(reason=language_manager.tr("Netzwerkadapter prüfen (ethtool)"))

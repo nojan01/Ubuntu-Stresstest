@@ -10,6 +10,8 @@ import shutil
 import subprocess
 from typing import Callable, Optional
 
+from hardwaretest.core.paths import system_tool_env
+
 
 RunCommand = Callable[..., subprocess.CompletedProcess[str]]
 
@@ -80,9 +82,24 @@ _SELFTEST_RESULT = re.compile(r"^The test result is (PASS|FAIL)", re.M)
 _SELFTEST_ENTRY = re.compile(r"^\s*(\S.*?)\s{2,}(-?\d+)\s*$", re.M)
 
 
-def read_ethtool_stats(interface: str, run: RunCommand = subprocess.run) -> dict[str, int]:
+_ETHTOOL_PATH = "/usr/sbin:/sbin:/usr/bin:/bin"
+
+
+def ethtool_path() -> Optional[str]:
+    """Desktop sessions on Debian may omit both sbin directories."""
+    return shutil.which("ethtool", path=_ETHTOOL_PATH) or shutil.which("ethtool")
+
+
+def run_ethtool_local(command, **kwargs):
+    binary = ethtool_path()
+    if not binary:
+        raise FileNotFoundError("ethtool")
+    return subprocess.run([binary, *command[1:]], env=system_tool_env(), **kwargs)
+
+
+def read_ethtool_stats(interface: str, run: RunCommand = run_ethtool_local) -> dict[str, int]:
     """``ethtool -S <iface>`` als {Name: Wert}; leer, wenn ethtool fehlt oder der Treiber nichts liefert."""
-    if not interface or (run is subprocess.run and shutil.which("ethtool") is None):
+    if not interface:
         return {}
     try:
         completed = run(["ethtool", "-S", interface], check=False, capture_output=True, text=True, timeout=15)
@@ -162,7 +179,7 @@ def parse_ethtool_selftest(text: str, returncode: int = 0, stderr: str = "") -> 
     return result
 
 
-def run_ethtool_selftest(interface: str, offline: bool = False, run: RunCommand = subprocess.run,
+def run_ethtool_selftest(interface: str, offline: bool = False, run: RunCommand = run_ethtool_local,
                          timeout: float = 180) -> SelfTestResult:
     """Treiber-Selbsttest; ``offline`` unterbricht den Link kurz und testet auch Loopback/Interrupts."""
     command = ["ethtool", "-t", interface, "offline" if offline else "online"]
@@ -207,7 +224,7 @@ def parse_ethtool_module(text: str) -> dict[str, str]:
     return values
 
 
-def read_ethtool_module(interface: str, run: RunCommand = subprocess.run) -> tuple[dict[str, str], str]:
+def read_ethtool_module(interface: str, run: RunCommand = run_ethtool_local) -> tuple[dict[str, str], str]:
     """SFP-/QSFP-Daten (meist nur als root); ``({}, "")`` wenn kein Modul steckt."""
     try:
         completed = run(["ethtool", "-m", interface], check=False, capture_output=True, text=True, timeout=15)

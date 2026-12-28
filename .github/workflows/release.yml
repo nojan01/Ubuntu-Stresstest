@@ -57,6 +57,20 @@ jobs:
           [[ "$(dpkg-deb -f "$file" Package)" == hardwaretest ]]
           [[ "v$(dpkg-deb -f "$file" Version)" == "$TAG" ]]
           [[ "$(dpkg-deb -f "$file" Architecture)" == amd64 ]]
+      - name: Check DEB installation on Debian and Ubuntu
+        run: |
+          for image in debian:13-slim ubuntu:24.04 ubuntu:26.04; do
+            docker run --rm -e DEBIAN_FRONTEND=noninteractive \
+              -v "$PWD/hardwaretest_${TAG#v}_amd64.deb:/tmp/hardwaretest.deb:ro" \
+              "$image" sh -ec '
+                apt-get update
+                apt-get install -y --no-install-recommends /tmp/hardwaretest.deb
+                hardwaretest --self-check
+                swapoff --version
+                swapon --version
+                stress-ng --version
+              '
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: deb

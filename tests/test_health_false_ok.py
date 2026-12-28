@@ -18,7 +18,7 @@ def _fake_smartctl(monkeypatch, stdout: str, returncode: int, text_stdout: str =
     """Ersetzt shutil.which/subprocess.run im system_info-Modul durch Fakes."""
     calls = []
 
-    def fake_which(name):
+    def fake_which(name, *, path=None):
         return {"smartctl": "/usr/sbin/smartctl"}.get(name)
 
     def fake_run(cmd, **kwargs):
@@ -120,7 +120,7 @@ def test_smart_text_fallback_failed_line_is_failure(monkeypatch):
 
 
 def test_smart_missing_tool_is_unknown(monkeypatch):
-    monkeypatch.setattr(system_info.shutil, "which", lambda name: None)
+    monkeypatch.setattr(system_info.shutil, "which", lambda name, *, path=None: None)
     info = system_info.read_smart_info("/dev/sdz")
     assert info.healthy is None
     assert "nicht gefunden" in info.error
@@ -569,7 +569,7 @@ def test_swap_commands_use_unified_privilege_prefix(monkeypatch):
     assert system_info.needs_password_for_swap() is False
     monkeypatch.setattr(system_info, "is_running_as_root", lambda: False)
     monkeypatch.setattr(system_info.shutil, "which",
-                        lambda name: {"swapoff": "/usr/sbin/swapoff", "swapon": "/usr/sbin/swapon",
+                        lambda name, *, path=None: {"swapoff": "/usr/sbin/swapoff", "swapon": "/usr/sbin/swapon",
                                       "sudo": "/usr/bin/sudo"}.get(name))
     monkeypatch.setattr(privilege, "command_prefix", lambda reason="": ["/usr/bin/sudo", "-A", "-p", reason])
     cmd, stdin = system_info._build_swapoff_cmd()

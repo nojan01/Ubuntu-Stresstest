@@ -1,6 +1,21 @@
 # Hardwaretest GUI
 
-PySide6-Anwendung zum Starten von Hardware-Stresstests für **PCs, Workstations und Server**. Nutzt bewährte Werkzeuge: `stress-ng`, `Prime95 (mprime)`, `OpenDCDiag`, `fio`. Zielplattformen sind **Ubuntu 24.04 und 26.04 (amd64)** sowie **AlmaLinux/RHEL/Rocky 9 und 10 (x86_64, RPM)**. Andere Distributionen werden nicht zugesichert. Optionale HPE-Smart-Array-Funktionen sind ausdrücklich als **HPE-spezifisch** gekennzeichnet und für normale PCs nicht erforderlich.
+PySide6-Anwendung zum Starten von Hardware-Stresstests für **PCs, Workstations und Server**. Nutzt bewährte Werkzeuge: `stress-ng`, `Prime95 (mprime)`, `OpenDCDiag`, `fio`. Zielplattformen sind **Ubuntu 24.04 und 26.04 sowie Debian 13 (amd64)** und **AlmaLinux/RHEL/Rocky 9 und 10 (x86_64, RPM)**. Andere Distributionen werden nicht zugesichert. Optionale HPE-Smart-Array-Funktionen sind ausdrücklich als **HPE-spezifisch** gekennzeichnet und für normale PCs nicht erforderlich.
+
+### Neu in 0.3.32
+
+- Der Netzwerk-Tab findet ethtool auch dann, wenn die Desktop-Sitzung /usr/sbin und /sbin nicht im Suchpfad hat.
+
+### Neu in 0.3.31
+
+- Der NVMe-Tab und der Gesamttest finden nvme-cli auch unter /usr/sbin und erkennen Gerätenamen mit und ohne /dev/.
+- Kernel- und MCE-Logs fragen bei fehlendem Journalzugriff im Terminal nach sudo-Rechten. Der MCE-Filter berücksichtigt Groß- und Kleinschreibung.
+
+### Neu in 0.3.30
+
+- Debian 13 (amd64) kommt als Zielplattform hinzu.
+- Die Anwendung findet Swap- und SMART-Werkzeuge auch ohne sbin im Suchpfad.
+- stress-ng verwendet die Systembibliotheken auch beim Start über taskset und nice.
 
 ### Neu in 0.3.29
 
@@ -551,7 +566,7 @@ Mitgeliefertes OpenDCDiag: Apache License 2.0, siehe `vendor/opendcdiag/LICENSE`
 
 ### Variante A – Debian-Paket (empfohlen)
 
-Für die Installation wird nur die Datei `hardwaretest_0.3.29_amd64.deb` benötigt.
+Für die Installation wird nur die Datei `hardwaretest_0.3.32_amd64.deb` benötigt.
 
 1. Die DEB-Datei herunterladen.
 2. Im Dateimanager doppelt anklicken und im Paketinstallationsprogramm
@@ -564,13 +579,21 @@ Doppelklick ein Archivprogramm öffnet, über **Öffnen mit** den Paketinstaller
 sofern er installiert ist.
 
 APT installiert die nativen System-Abhängigkeiten wie `stress-ng`, `fio` und
-`btop` automatisch aus den eingerichteten Ubuntu-Paketquellen. Python, PySide6
+`btop` automatisch aus den eingerichteten APT-Paketquellen. Python, PySide6
 und die Python-Module sind bereits im Programm enthalten: Auf dem Zielsystem
 werden weder eine venv angelegt noch `pip` oder eine bestimmte System-Python-
 Version benötigt. Das Paket richtet den Befehl `hardwaretest` und einen
 Desktop-Eintrag ein. Deinstallation mit `sudo apt remove hardwaretest`.
 
-Ein zusätzliches Installationsskript gehört nicht zur DEB-Auslieferung.
+Unter Debian 13 und Ubuntu lässt sich die lokale Datei auch im Downloadordner installieren.
+Für eine selbst gebaute Version den Dateinamen entsprechend anpassen.
+
+```bash
+sudo apt install ./hardwaretest_0.3.32_amd64.deb
+hardwaretest --self-check
+```
+
+Der Selbstcheck prüft die eingebettete Laufzeit und die Programmdateien ohne Hardwarelast.
 
 > Das Paket wird aus dem Repo mit `bash scripts/build_deb.sh` erzeugt
 > (benötigt `dpkg-dev`, PyInstaller und die Entwicklungsumgebung nur auf dem

@@ -24,6 +24,7 @@ def test_os_release_parsing(tmp_path):
 
 def test_family_and_install_command(tmp_path, monkeypatch):
     assert _family_for(tmp_path, 'ID=almalinux\nID_LIKE="rhel centos fedora"\n', monkeypatch) == "rhel"
+    assert _family_for(tmp_path, 'ID=debian\nVERSION_ID="13"\n', monkeypatch) == "debian"
     assert _family_for(tmp_path, 'ID=ubuntu\nID_LIKE=debian\n', monkeypatch) == "debian"
     assert _family_for(tmp_path, 'ID=opensuse-leap\nID_LIKE="suse opensuse"\n', monkeypatch) == "suse"
 

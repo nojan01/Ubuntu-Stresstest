@@ -144,3 +144,25 @@ def test_read_module_without_module_is_not_an_error():
         return subprocess.CompletedProcess(command, 1, "", "netlink error: Operation not permitted")
 
     assert network.read_ethtool_module("eth0", other) == ({}, "netlink error: Operation not permitted")
+
+
+def test_ethtool_outside_desktop_path(tmp_path, monkeypatch):
+    sbin = tmp_path / "sbin"
+    sbin.mkdir()
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(network, "_ETHTOOL_PATH", str(sbin))
+    assert network.ethtool_path() is None
+    assert network.read_ethtool_stats("eth0") == {}
+    binary = sbin / "ethtool"
+    binary.write_text(
+        '#!/bin/sh\ncase "$*" in\n'
+        '"-S eth0") echo "tx_packets: 42";;\n'
+        '"-t eth0 online") echo "The test result is PASS";;\n'
+        '"-m eth0") echo "Vendor name : Example";;\n'
+        '*) exit 1;;\nesac\n'
+    )
+    binary.chmod(0o755)
+    assert network.ethtool_path() == str(binary)
+    assert network.read_ethtool_stats("eth0") == {"tx_packets": 42}
+    assert network.run_ethtool_selftest("eth0").passed
+    assert "Example" in network.read_ethtool_module("eth0")[0].values()

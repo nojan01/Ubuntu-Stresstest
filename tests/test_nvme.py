@@ -1,4 +1,5 @@
 import json
+import shutil
 import subprocess
 
 import pytest
@@ -169,3 +170,21 @@ def test_self_test_invalid_opcode_is_unsupported(operation, args):
 
     with pytest.raises(NvmeSelfTestUnsupported, match="Invalid Command Opcode"):
         operation("/dev/nvme0n1", *args, run=run)
+
+
+def test_nvme_discovery_without_sbin_in_desktop_path(tmp_path, monkeypatch):
+    from hardwaretest.core import nvme
+
+    sbin = tmp_path / "sbin"
+    sbin.mkdir()
+    binary = sbin / "nvme"
+    binary.write_text(
+        '#!/bin/sh\n[ "$*" = "list -o json" ] || exit 1\n'
+        """echo '{"Devices":[{"DevicePath":"nvme0n1"},{"DevicePath":"/dev/nvme1n1"},{"DevicePath":"../nvme2n1"}]}'\n"""
+    )
+    binary.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(nvme, "_NVME_DIRS", (str(sbin),))
+    assert nvme.nvme_available()
+    assert [d.namespace_path for d in nvme.list_nvme_devices()] == ["/dev/nvme0n1", "/dev/nvme1n1"]
+    assert shutil.which("nvme") is None
